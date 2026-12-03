@@ -12,7 +12,9 @@ envoie une notification sur votre téléphone quand la règle dit :
 - **SORTIE : fin de journée** : il est 21 h 55 à Paris (15 h 55 à New York),
   et la règle dit de tout fermer avant la clôture.
 
-> **Le robot ne passe jamais d'ordre.** C'est un signal calculé par une règle,
+> **Sans `--demo`, le robot ne passe aucun ordre.** Avec `--demo`, il passe
+> les ordres seulement sur un compte d'entraînement, avec de l'argent fictif.
+> Ses alertes sont des signaux calculés par une règle,
 > pas un conseil financier. La règle se trompe souvent, et la plupart des day
 > traders perdent de l'argent. Les données Yahoo sont gratuites et peuvent
 > avoir du retard. C'est toujours vous qui décidez, chez votre courtier.
@@ -60,6 +62,72 @@ Autres commandes :
 | `python3 robot/robot.py status` | les signaux du jour |
 | `python3 robot/robot.py test` | renvoie une notification de test |
 | `python3 robot/robot.py run --once` | un seul passage, puis s'arrête |
+
+## S'exercer sur un compte démo (Alpaca)
+
+En mode démo, le robot passe **lui-même** les ordres, mais sur un compte
+d'entraînement **Alpaca**, avec de l'argent fictif (100 000 $ au départ).
+Vous voyez ainsi ce que la règle aurait donné, sans risquer un centime.
+
+**Pourquoi Alpaca ?** Le compte démo (« Paper Trading ») est gratuit, s'ouvre
+avec une simple adresse e-mail, depuis la France aussi, et son API est faite
+pour les robots. C'est aussi le courtier déjà prévu par `/trader-broker`.
+
+**Pourquoi pas un autre courtier ?**
+- **Interactive Brokers** a aussi un compte démo, mais il faut d'abord ouvrir
+  un vrai compte, et laisser son logiciel (TWS ou IB Gateway) ouvert pendant
+  que le robot tourne. C'est possible plus tard.
+- **eToro, Trade Republic, Boursorama, Degiro** n'ont pas d'API publique pour
+  passer des ordres : aucun robot ne peut s'y brancher proprement.
+
+### Mise en route
+
+1. Créez un compte sur https://alpaca.markets (bouton « Sign Up »). Pas besoin
+   de verser d'argent pour le compte démo.
+2. Dans le tableau de bord, vérifiez que vous êtes sur **Paper Trading** (en
+   haut à gauche), puis, dans la partie « API Keys », cliquez sur
+   **Generate New Keys**. Notez la *Key* et le *Secret*. Le secret ne
+   s'affiche qu'une fois.
+3. Dans le terminal, dans le dossier du robot :
+
+   ```
+   python3 robot/robot.py demo-setup
+   ```
+
+   Collez la *Key*, puis le *Secret*. Le secret reste invisible pendant que
+   vous le collez, c'est normal. Le robot vérifie les clés et affiche la valeur
+   du compte démo. Les clés restent sur votre ordinateur, dans
+   `trader/alpaca_keys.json`. **Ne les envoyez jamais dans une conversation**,
+   ni à moi, ni à personne.
+4. Chaque jour de bourse :
+
+   ```
+   python3 robot/robot.py run --demo
+   ```
+
+### Ce qu'il fait en mode démo
+
+- **Au signal d'entrée** : il calcule le nombre d'actions avec les règles de
+  `trader-budget` (au plus 50 $ de perte si le stop est touché, au plus 75 %
+  de 5 000 $ par position, en gardant 10 % de réserve). Il envoie ensuite un
+  achat au marché avec le stop et l'objectif posés directement chez Alpaca (un
+  ordre « bracket »).
+- **Au stop ou à l'objectif** : Alpaca vend tout seul. Le robot vous prévient.
+- **À 21 h 55, heure de Paris** : il annule les ordres restants, vend ce qui
+  reste, puis vous envoie le **bilan du jour** (valeur du compte démo et
+  achats du jour).
+- **Si la perte du jour atteint 150 $**, il n'achète plus rien jusqu'au
+  lendemain.
+- Il ne peut parler **qu'au compte démo**. L'adresse du compte réel d'Alpaca
+  n'est pas dans le programme.
+
+Ces chiffres se règlent dans la partie `"demo"` de `trader/robot.json` :
+`budget`, `max_loss_per_trade_usd`, `max_position_pct`, `cash_buffer_pct`,
+`max_daily_loss_usd`, `min_reward_risk`.
+
+Le compte démo est plus gentil que la réalité : les ordres y sont exécutés au
+prix affiché, sans attente ni manque d'acheteurs. Un résultat positif en démo
+ne garantit pas un résultat positif avec de l'argent réel.
 
 ## Réglages
 

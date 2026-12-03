@@ -10,14 +10,18 @@ Il réutilise les règles des skills, sans les réécrire :
               objectif à 2R (deux fois la distance entrée - stop) ;
   - sortie  : le stop touché, l'objectif touché, ou l'heure de fin (15:55 NY).
 
-Il ne passe JAMAIS d'ordre. C'est un signal calculé par une règle, pas un
-conseil financier : c'est vous qui décidez, chez votre courtier.
+Par défaut il ne passe AUCUN ordre : c'est un signal calculé par une règle, pas
+un conseil financier, et c'est vous qui décidez, chez votre courtier. Avec
+`run --demo`, il passe lui-même les ordres, mais seulement sur un compte DÉMO
+Alpaca (argent fictif, voir demo.py et alpaca.py), pour s'exercer.
 
     python3 robot/robot.py setup        # crée trader/robot.json et votre canal ntfy, envoie un test
     python3 robot/robot.py test         # renvoie une notification de test
     python3 robot/robot.py run          # tourne en continu (laisser la fenêtre ouverte)
     python3 robot/robot.py run --once   # un seul passage, puis s'arrête
     python3 robot/robot.py status       # les signaux du jour
+    python3 robot/robot.py demo-setup   # enregistre les clés du compte démo Alpaca
+    python3 robot/robot.py run --demo   # s'exerce : passe les ordres sur le compte démo
 
 Notifications : ntfy (https://ntfy.sh), une application gratuite pour Android
 et iPhone. Le robot publie sur un canal au nom aléatoire, gardé dans
@@ -74,6 +78,8 @@ GRACE = 20          # secondes après la clôture d'une barre avant de demander 
 STALE = 15          # minutes : un signal plus vieux que ça au premier coup d'œil est trop tard, on l'ignore
 NOTE = ("Signal calculé par une règle, pas un conseil financier. Données Yahoo, parfois en retard. "
         "Rien n'est acheté ni vendu automatiquement.")
+DEMO_NOTE = ("Mode démo : le robot passe lui-même les ordres sur un compte DÉMO Alpaca, avec de l'argent fictif. "
+             "Signal calculé par une règle, pas un conseil financier.")
 
 
 class RobotError(Exception):
@@ -244,7 +250,7 @@ def flat_by_time(day, cfg):
 
 # ---------------------------------------------------------------- un passage, la boucle
 
-def run_once(cfg, now_utc, state_path=STATE, get_chart=None, notify=None, offline=None):
+def run_once(cfg, now_utc, state_path=STATE, get_chart=None, notify=None, offline=None, broker=None):
     get_chart = get_chart or (lambda s: entry.get_chart(s, "5m", offline=offline,
                                                         today=entry.to_eastern(now_utc).date()))
     notify = notify or (lambda t, m, p, g: send(cfg, t, m, p, g))
@@ -262,14 +268,46 @@ def run_once(cfg, now_utc, state_path=STATE, get_chart=None, notify=None, offlin
         except entry.EntryError as e:
             print("%s : %s" % (sym, e), file=sys.stderr)
             continue
-        for title, msg, prio, tags in step_symbol(sym, chart, now_utc, st, cfg, state):
+        before = st.get("phase")
+        alerts = step_symbol(sym, chart, now_utc, st, cfg, state)
+        if broker and alerts:
+            alerts = with_broker(broker, sym, st, before, alerts, chart, day)
+        for title, msg, prio, tags in alerts:
             if sent and not offline:
                 time.sleep(2)              # pas de rafale vers ntfy
             notify(title, msg, prio, tags)
             sent += 1
         time.sleep(0 if offline else entry.PAUSE)
+    local = entry.to_eastern(now_utc)
+    if broker and not state.get("summary_sent") and local.time() >= flat_by_time(day, cfg):
+        for sym, st in sorted(state["symbols"].items()):
+            if st.get("order_id") and not st.get("flattened"):
+                broker.flatten(sym, st)
+        state["summary_sent"] = True
+        notify("Bilan du jour (compte démo)", broker.summary(state), 3, ["bar_chart"])
+        sent += 1
     write_json(state_path, state)
     return state, sent
+
+
+def with_broker(broker, sym, st, before, alerts, chart, day):
+    """Mode démo : ajoute l'ordre passé (ou la raison du refus) aux notifications."""
+    out = []
+    for title, msg, prio, tags in alerts:
+        extra = None
+        if title.startswith("ENTRÉE") and before == "watching":
+            if st["phase"] == "in":            # pas d'achat si le stop ou l'objectif est déjà touché
+                last = chart["bars"][-1]["c"] if chart.get("bars") else None
+                extra = broker.on_entry(sym, st, day, last)
+        elif title.startswith("SORTIE"):
+            if st.get("exit") == "fin de journée":
+                extra = broker.flatten(sym, st)
+            else:
+                extra = broker.on_exit(sym, st)
+        head = msg.partition("\n\n" + NOTE)[0]
+        msg = head + ("\n" + extra if extra else "") + "\n\n" + DEMO_NOTE
+        out.append((title, msg, prio, tags))
+    return out
 
 
 def market_window(now_utc):
@@ -295,13 +333,34 @@ def seconds_to_next_bar(now_utc):
     return STEP - (ts % STEP) + GRACE
 
 
+def make_broker(cfg):
+    demo = _load_robot("demo")
+    try:
+        key, secret = demo.alpaca.load_keys()
+        broker = demo.Demo(cfg, demo.alpaca.Paper(key, secret))
+        print(broker.check())
+    except demo.alpaca.AlpacaError as e:
+        raise RobotError("Mode démo impossible : %s" % e)
+    return broker
+
+
+def _load_robot(name):
+    spec = importlib.util.spec_from_file_location("robot_" + name, os.path.join(HERE, name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def cmd_run(a):
     cfg = load_config(a.config)
+    broker = make_broker(cfg) if a.demo else None
+    if broker:
+        print("MODE DÉMO : le robot passe lui-même les ordres sur le compte démo Alpaca (argent fictif).")
     if not cfg.get("ntfy_topic"):
         print("Pas de canal ntfy : les alertes s'afficheront seulement ici. Lancez d'abord : python3 robot/robot.py setup")
     syms = symbols_for(cfg)
     print("Robot démarré. Actions surveillées : %s" % ", ".join(syms))
-    print(NOTE)
+    print(DEMO_NOTE if broker else NOTE)
     while True:
         now = entry.utc_now()
         is_open, next_open = market_window(now)
@@ -315,7 +374,7 @@ def cmd_run(a):
                 entry.to_eastern(next_open).strftime("%d/%m %H:%M"), wait // 3600, (wait % 3600) // 60), flush=True)
             time.sleep(min(wait, 3600))
             continue
-        state, sent = run_once(cfg, now, a.state)
+        state, sent = run_once(cfg, now, a.state, broker=broker)
         local = entry.to_eastern(now)
         print("%s NY : %d alerte(s), %d signal(aux) aujourd'hui." % (local.strftime("%H:%M"), sent, state["signals"]),
               flush=True)
@@ -349,6 +408,31 @@ def cmd_test(a):
     return 0 if send(cfg, "Robot trader : test", "Les alertes arrivent bien.", 3, ["white_check_mark"]) else 1
 
 
+def cmd_demo_setup(a):
+    import getpass
+    demo = _load_robot("demo")
+    print("Collez vos clés du compte DÉMO Alpaca (Paper Trading). Elles restent sur cet ordinateur,")
+    print("dans %s. Ne les donnez jamais dans une conversation." % demo.alpaca.KEYS)
+    key = input("API Key ID : ").strip()
+    secret = getpass.getpass("Secret Key (invisible quand vous tapez) : ").strip()
+    if not key or not secret:
+        print("Clés vides : rien n'est enregistré.")
+        return 1
+    try:
+        print(demo.Demo(load_config(a.config), demo.alpaca.Paper(key, secret)).check())
+    except demo.alpaca.AlpacaError as e:
+        print("Clés refusées : %s" % e)
+        return 1
+    demo.alpaca.save_keys(key, secret)
+    cfg = read_json(a.config, {})
+    cfg.setdefault("demo", dict(demo.DEMO_DEFAULTS))
+    for k, v in DEFAULTS.items():
+        cfg.setdefault(k, v)
+    write_json(a.config, cfg)
+    print("Clés enregistrées. Lancez : python3 robot/robot.py run --demo")
+    return 0
+
+
 def cmd_status(a):
     state = read_json(a.state, None)
     if not state:
@@ -371,7 +455,7 @@ def cmd_status(a):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description="Robot d'alertes : signaux d'entrée et de sortie, sans jamais passer d'ordre.")
+    p = argparse.ArgumentParser(description="Robot d'alertes : signaux d'entrée et de sortie. Ordres seulement en mode démo.")
     p.add_argument("--config", default=CONFIG)
     p.add_argument("--state", default=STATE)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -379,10 +463,13 @@ def main(argv=None):
     sub.add_parser("test", help="envoie une notification de test")
     r = sub.add_parser("run", help="surveille le marché en continu")
     r.add_argument("--once", action="store_true", help="un seul passage")
+    r.add_argument("--demo", action="store_true", help="passer les ordres sur le compte démo Alpaca")
+    sub.add_parser("demo-setup", help="enregistre les clés du compte démo Alpaca")
     sub.add_parser("status", help="les signaux du jour")
     a = p.parse_args(argv)
     try:
-        return {"setup": cmd_setup, "test": cmd_test, "run": cmd_run, "status": cmd_status}[a.cmd](a)
+        return {"setup": cmd_setup, "test": cmd_test, "run": cmd_run, "status": cmd_status,
+                "demo-setup": cmd_demo_setup}[a.cmd](a)
     except RobotError as e:
         print(str(e), file=sys.stderr)
         return 1
