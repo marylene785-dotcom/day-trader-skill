@@ -12,8 +12,9 @@ envoie une notification sur votre téléphone quand la règle dit :
 - **SORTIE : fin de journée** : il est 21 h 55 à Paris (15 h 55 à New York),
   et la règle dit de tout fermer avant la clôture.
 
-> **Sans `--demo`, le robot ne passe aucun ordre.** Avec `--demo`, il passe
-> les ordres seulement sur un compte d'entraînement, avec de l'argent fictif.
+> **Sans `--demo` ni `--live`, le robot ne passe aucun ordre.** Avec `--demo`,
+> il passe les ordres sur un compte d'entraînement, avec de l'argent fictif.
+> Avec `--live`, il les passe sur votre compte réel, après votre « oui ».
 > Ses alertes sont des signaux calculés par une règle,
 > pas un conseil financier. La règle se trompe souvent, et la plupart des day
 > traders perdent de l'argent. Les données Yahoo sont gratuites et peuvent
@@ -128,6 +129,69 @@ Ces chiffres se règlent dans la partie `"demo"` de `trader/robot.json` :
 Le compte démo est plus gentil que la réalité : les ordres y sont exécutés au
 prix affiché, sans attente ni manque d'acheteurs. Un résultat positif en démo
 ne garantit pas un résultat positif avec de l'argent réel.
+
+## Plus tard : passer au compte réel
+
+Quand vous aurez assez pratiqué en démo, le même robot peut passer les ordres
+sur votre **vrai compte Alpaca**, avec votre argent. Il garde les mêmes règles,
+avec des sécurités en plus.
+
+**Avant de le faire :**
+- Pratiquez **plusieurs semaines** en démo, et regardez les bilans. Si la
+  règle perd de l'argent fictif, elle perdra de l'argent réel.
+- Ne mettez que de l'argent que vous pouvez perdre. La plupart des day
+  traders perdent de l'argent.
+- **Ouvrir un compte réel chez Alpaca** depuis la France se fait sur leur
+  site, avec une pièce d'identité et un virement. Vérifiez chez eux que votre
+  pays est accepté et quels sont les frais (change euro-dollar, virement).
+- **Règle américaine du « pattern day trader »** : sur un compte à marge de
+  moins de 25 000 $, les États-Unis limitent le nombre d'allers-retours dans
+  la journée (3 sur 5 jours de bourse). Cette règle est en cours de
+  changement : vérifiez la règle actuelle chez Alpaca. Si Alpaca refuse un
+  ordre pour cette raison, le robot vous le dit.
+- **Impôts en France** : les gains sont imposables (flat tax), et un compte à
+  l'étranger se déclare chaque année (formulaire 3916). Renseignez-vous auprès
+  des impôts ou d'un conseiller.
+
+**Mise en route :**
+
+1. Dans le tableau de bord Alpaca, passez sur **Live Trading**, puis créez des
+   clés API. Ce sont d'**autres** clés que celles du compte démo.
+2. Lancez :
+
+   ```
+   python3 robot/robot.py live-setup
+   ```
+
+   Le robot vous demande de taper `J'ACCEPTE DE RISQUER MON ARGENT`, puis les
+   clés du compte réel. Il les vérifie, puis les garde sur votre ordinateur
+   dans `trader/alpaca_live_keys.json`, à part des clés démo.
+3. Chaque jour de bourse :
+
+   ```
+   python3 robot/robot.py run --live
+   ```
+
+   Au démarrage, tapez `REEL` pour confirmer.
+
+**Les sécurités du compte réel :**
+- **Chaque achat attend votre « oui »** tapé dans le terminal. Sans réponse
+  dans les 2 minutes, il n'y a pas d'achat. Vous devez donc être devant
+  l'ordinateur.
+- Les plafonds sont **plus bas** qu'en démo : 1 000 $ de budget, 20 $ de perte
+  max par achat, 60 $ de perte max par jour, et 2 achats par jour au plus. Ils
+  se règlent dans la partie `"live"` de `trader/robot.json`.
+- Les clés démo et les clés réelles ne se mélangent jamais. `--demo` ne peut
+  pas toucher au compte réel.
+- **Pour tout arrêter**, faites Ctrl + C dans le terminal. Les stops déjà
+  posés chez Alpaca restent actifs, et vous pouvez vendre à la main dans
+  l'application Alpaca.
+- **Pour désactiver le compte réel**, mettez `"enabled": false` dans la partie
+  `"live"` de `trader/robot.json`.
+
+Il existe un réglage `"confirm_each_order": false` pour que le robot achète
+sans vous demander. **Je le déconseille** : une erreur de données ou de règle
+pourrait passer plusieurs ordres avant que vous ne le voyiez.
 
 ## Réglages
 

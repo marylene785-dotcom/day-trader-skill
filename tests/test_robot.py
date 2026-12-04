@@ -194,16 +194,15 @@ class Robot(unittest.TestCase):
         for word in ("place_stock_order", "/v2/orders", "api.alpaca.markets"):
             self.assertNotIn(word, src)
 
-    def test_only_the_paper_endpoint_anywhere(self):
+    def test_live_host_only_in_the_live_client(self):
         folder = os.path.dirname(robot.__file__)
         for f in os.listdir(folder):
             if f.endswith(".py"):
                 with open(os.path.join(folder, f), encoding="utf-8") as fh:
                     src = fh.read()
-                k = src.find("api.alpaca.markets")
-                while k != -1:
-                    self.assertEqual(src[k - 6:k], "paper-", f)
-                    k = src.find("api.alpaca.markets", k + 1)
+                bare = src.replace("paper-api.alpaca.markets", "")
+                n = bare.count("api.alpaca.markets")
+                self.assertEqual(n > 0, f == "alpaca.py", f)
 
 
 demo = load("robot", "demo")
@@ -310,6 +309,70 @@ class DemoMode(unittest.TestCase):
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
         with self.assertRaises(demo.alpaca.AlpacaError):
             demo.alpaca.load_keys(none, {})
+
+
+class FakeLive(FakePaper):
+    IS_LIVE = True
+
+
+class LiveMode(DemoMode):
+    def run_live(self, when, rows, live, confirm):
+        broker = demo.Demo(self.cfg, live, confirm=confirm)
+        with redirect_stdout(io.StringIO()):
+            st, n = robot.run_once(self.cfg, ny(when), self.state, get_chart=lambda s: chart(rows, s),
+                                   notify=lambda t, m, p, g: self.sent.append((t, m)), broker=broker)
+        return st
+
+    def test_live_needs_a_yes(self):
+        live, asked = FakeLive(), []
+        self.run_live("2026-10-19 09:51", BREAK, live, lambda q, t: asked.append(q) or False)
+        self.assertEqual(live.orders, [])
+        self.assertIn("ARGENT RÉEL", asked[0])
+        self.assertIn("pas confirmé", self.sent[0][1])
+        self.assertIn("ARGENT RÉEL", self.sent[0][1])
+
+    def test_live_with_a_yes_uses_the_lower_limits(self):
+        live = FakeLive()
+        self.run_live("2026-10-19 09:51", BREAK, live, lambda q, t: True)
+        # $20 max loss / 1.90 risk a share -> 10 shares (budget 1000: cap 50% -> 4 shares of 102.40)
+        self.assertEqual(live.orders[0][1], 4)
+        self.assertIn("Compte RÉEL : achat", self.sent[0][1])
+
+    def test_live_without_a_confirm_hook_never_buys(self):
+        live = FakeLive()
+        self.run_live("2026-10-19 09:51", BREAK, live, None)
+        self.assertEqual(live.orders, [])
+
+    def test_max_orders_per_day(self):
+        self.cfg["symbols"] = ["A", "B"]
+        self.cfg["max_signals_per_day"] = 5
+        self.cfg["demo"] = {"max_orders_per_day": 1}
+        paper = FakePaper()
+        self.run_at("2026-10-19 09:51", BREAK, paper)
+        self.assertEqual([o[0] for o in paper.orders], ["A"])
+        self.assertIn("PAS d'achat, déjà 1", self.sent[1][1])
+
+    def test_live_keys_never_mix_with_demo_keys(self):
+        env = {"ALPACA_API_KEY": "demo", "ALPACA_SECRET_KEY": "demo-s"}
+        with self.assertRaises(demo.alpaca.AlpacaError) as e:
+            demo.alpaca.load_keys(os.path.join(self.dir, "none.json"), env, live=True)
+        self.assertIn("live-setup", str(e.exception))
+        env.update(ALPACA_LIVE_API_KEY="live", ALPACA_LIVE_SECRET_KEY="live-s")
+        self.assertEqual(demo.alpaca.load_keys(None, env, live=True), ("live", "live-s"))
+        self.assertEqual(demo.alpaca.load_keys(None, env), ("demo", "demo-s"))
+        self.assertEqual(demo.alpaca.Live.BASE, "https://api.alpaca.markets")
+        self.assertEqual(demo.alpaca.Paper.BASE, "https://paper-api.alpaca.markets")
+
+    def test_run_live_refuses_until_live_setup(self):
+        cfgp = os.path.join(self.dir, "robot.json")
+        with open(cfgp, "w") as fh:
+            json.dump({"live": {"enabled": False}}, fh)
+        err = io.StringIO()
+        from contextlib import redirect_stderr
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            code = robot.main(["--config", cfgp, "--state", self.state, "run", "--live", "--once"])
+        self.assertEqual(code, 1)
+        self.assertIn("live-setup", err.getvalue())
 
 
 if __name__ == "__main__":
