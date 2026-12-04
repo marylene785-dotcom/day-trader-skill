@@ -154,6 +154,20 @@ class Robot(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual((len(calls), naps), (2, [10]))
 
+    def test_liste_presets_and_custom(self):
+        cfgp = os.path.join(self.dir, "robot.json")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(robot.main(["--config", cfgp, "liste", "tout"]), 0)
+        self.assertEqual(robot.load_config(cfgp)["symbols"][:2], ["SPY", "QQQ"])
+        self.assertEqual(len(robot.load_config(cfgp)["symbols"]), 40)
+        with redirect_stdout(io.StringIO()):
+            robot.main(["--config", cfgp, "liste", "aapl, spy"])
+        self.assertEqual(robot.load_config(cfgp)["symbols"], ["AAPL", "SPY"])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(robot.main(["--config", cfgp, "liste", "AAPL,M$FT"]), 1)
+        self.assertEqual(robot.load_config(cfgp)["symbols"], ["AAPL", "SPY"])
+        self.assertEqual(len(set(robot.PRESETS["tout"])), 40)
+
     def test_market_window(self):
         self.assertEqual(robot.market_window(ny("2026-10-19 10:00"))[0], True)
         closed, nxt = robot.market_window(ny("2026-11-26 10:00"))    # Thanksgiving
@@ -188,11 +202,191 @@ class Robot(unittest.TestCase):
         self.assertEqual(seen["url"], "https://ntfy.sh")
         self.assertEqual(seen["body"], {"topic": "t-123", "title": "ENTRÉE", "message": "é", "priority": 4, "tags": ["x"]})
 
-    def test_never_places_an_order(self):
+    def test_alert_mode_has_no_order_code(self):
         with open(os.path.join(os.path.dirname(robot.__file__), "robot.py"), encoding="utf-8") as fh:
-            src = fh.read()
-        for word in ("place_stock_order", "alpaca", "ticket"):
-            self.assertNotIn(word, src.lower())
+            src = fh.read().lower()
+        for word in ("place_stock_order", "/v2/orders", "api.alpaca.markets"):
+            self.assertNotIn(word, src)
+
+    def test_live_host_only_in_the_live_client(self):
+        folder = os.path.dirname(robot.__file__)
+        for f in os.listdir(folder):
+            if f.endswith(".py"):
+                with open(os.path.join(folder, f), encoding="utf-8") as fh:
+                    src = fh.read()
+                bare = src.replace("paper-api.alpaca.markets", "")
+                n = bare.count("api.alpaca.markets")
+                self.assertEqual(n > 0, f == "alpaca.py", f)
+
+
+demo = load("robot", "demo")
+
+
+class FakePaper(object):
+    """A stand-in for the Alpaca paper account."""
+
+    def __init__(self, cash=4500.0, equity=10000.0, last_equity=10000.0, fail=None):
+        self.cash, self.equity, self.last_equity, self.fail = cash, equity, last_equity, fail
+        self.orders, self.closed = [], []
+
+    def account(self):
+        return {"cash": str(self.cash), "equity": str(self.equity), "last_equity": str(self.last_equity)}
+
+    def bracket_buy(self, sym, qty, stop, target, cid):
+        if self.fail:
+            raise demo.alpaca.AlpacaError(self.fail)
+        self.orders.append((sym, qty, stop, target, cid))
+        return {"id": "o-%d" % len(self.orders)}
+
+    def close(self, sym):
+        self.closed.append(sym)
+        return {"id": "c"}
+
+
+class DemoMode(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.state = os.path.join(self.dir, "state.json")
+        self.cfg = dict(robot.DEFAULTS, symbols=["DEMO"], ntfy_topic="")
+        self.sent = []
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def run_at(self, when, rows, paper):
+        broker = demo.Demo(self.cfg, paper)
+        with redirect_stdout(io.StringIO()):
+            st, n = robot.run_once(self.cfg, ny(when), self.state, get_chart=lambda s: chart(rows, s),
+                                   notify=lambda t, m, p, g: self.sent.append((t, m)), broker=broker)
+        return st
+
+    def test_entry_places_a_sized_bracket_on_the_paper_account(self):
+        paper = FakePaper()
+        st = self.run_at("2026-10-19 09:51", BREAK, paper)
+        # risk 102.40 - 100.50 = 1.90 a share; $50 max loss -> 26 shares (position cap 36, cash 39)
+        self.assertEqual(paper.orders, [("DEMO", 26, 100.50, 106.20, "robot-2026-10-19-DEMO")])
+        self.assertEqual(st["symbols"]["DEMO"]["qty"], 26)
+        self.assertIn("achat au marché de 26 actions", self.sent[0][1])
+        self.assertIn("argent fictif", self.sent[0][1])
+        self.assertNotIn("Rien n'est acheté", self.sent[0][1])
+
+    def test_daily_loss_limit_blocks_new_buys(self):
+        paper = FakePaper(equity=9800.0, last_equity=10000.0)
+        self.run_at("2026-10-19 09:51", BREAK, paper)
+        self.assertEqual(paper.orders, [])
+        self.assertIn("PAS d'achat", self.sent[0][1])
+
+    def test_a_refused_order_is_said(self):
+        paper = FakePaper(fail="Alpaca a répondu 422 : insufficient buying power")
+        st = self.run_at("2026-10-19 09:51", BREAK, paper)
+        self.assertIn("ordre NON passé", self.sent[0][1])
+        self.assertNotIn("order_id", st["symbols"]["DEMO"])
+
+    def test_no_buy_when_the_stop_is_already_hit(self):
+        paper = FakePaper()
+        self.run_at("2026-10-19 09:56", BREAK + [(102.5, 100.0, 100.2)], paper)
+        self.assertEqual(paper.orders, [])
+
+    def test_flat_by_sells_and_sends_one_summary(self):
+        paper = FakePaper()
+        rows = BREAK + [(102.6, 101.5, 102.2)] * 74
+        self.run_at("2026-10-19 09:51", BREAK, paper)
+        self.run_at("2026-10-19 15:56", rows, paper)
+        self.run_at("2026-10-19 15:59", rows, paper)
+        self.assertEqual(paper.closed, ["DEMO"])
+        titles = [t for t, m in self.sent]
+        self.assertEqual(titles.count("Bilan du jour (compte démo)"), 1)
+        self.assertIn("position vendue", dict(self.sent)["SORTIE DEMO : fin de journée"])
+
+    def test_paper_client_refuses_other_hosts_and_reads_errors(self):
+        import urllib.error
+        seen = []
+
+        def opener(req, timeout=0):
+            seen.append(req.full_url)
+            raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, io.BytesIO(b'{"message":"no"}'))
+
+        p = demo.alpaca.Paper("k", "s", opener=opener)
+        with self.assertRaises(demo.alpaca.AlpacaError) as e:
+            p.account()
+        self.assertIn("Paper Trading", str(e.exception))
+        self.assertEqual(seen, ["https://paper-api.alpaca.markets/v2/account"])
+        with self.assertRaises(demo.alpaca.AlpacaError):
+            p._call("GET", "@evil.example/x")
+
+    def test_keys_from_env_or_file(self):
+        none = os.path.join(self.dir, "none.json")
+        self.assertEqual(demo.alpaca.load_keys(none, {"ALPACA_API_KEY": "a", "ALPACA_SECRET_KEY": "b"}), ("a", "b"))
+        path = os.path.join(self.dir, "keys.json")
+        demo.alpaca.save_keys(" k ", "s", path)
+        self.assertEqual(demo.alpaca.load_keys(path, {}), ("k", "s"))
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with self.assertRaises(demo.alpaca.AlpacaError):
+            demo.alpaca.load_keys(none, {})
+
+
+class FakeLive(FakePaper):
+    IS_LIVE = True
+
+
+class LiveMode(DemoMode):
+    def run_live(self, when, rows, live, confirm):
+        broker = demo.Demo(self.cfg, live, confirm=confirm)
+        with redirect_stdout(io.StringIO()):
+            st, n = robot.run_once(self.cfg, ny(when), self.state, get_chart=lambda s: chart(rows, s),
+                                   notify=lambda t, m, p, g: self.sent.append((t, m)), broker=broker)
+        return st
+
+    def test_live_needs_a_yes(self):
+        live, asked = FakeLive(), []
+        self.run_live("2026-10-19 09:51", BREAK, live, lambda q, t: asked.append(q) or False)
+        self.assertEqual(live.orders, [])
+        self.assertIn("ARGENT RÉEL", asked[0])
+        self.assertIn("pas confirmé", self.sent[0][1])
+        self.assertIn("ARGENT RÉEL", self.sent[0][1])
+
+    def test_live_with_a_yes_uses_the_lower_limits(self):
+        live = FakeLive()
+        self.run_live("2026-10-19 09:51", BREAK, live, lambda q, t: True)
+        # $20 max loss / 1.90 risk a share -> 10 shares (budget 1000: cap 50% -> 4 shares of 102.40)
+        self.assertEqual(live.orders[0][1], 4)
+        self.assertIn("Compte RÉEL : achat", self.sent[0][1])
+
+    def test_live_without_a_confirm_hook_never_buys(self):
+        live = FakeLive()
+        self.run_live("2026-10-19 09:51", BREAK, live, None)
+        self.assertEqual(live.orders, [])
+
+    def test_max_orders_per_day(self):
+        self.cfg["symbols"] = ["A", "B"]
+        self.cfg["max_signals_per_day"] = 5
+        self.cfg["demo"] = {"max_orders_per_day": 1}
+        paper = FakePaper()
+        self.run_at("2026-10-19 09:51", BREAK, paper)
+        self.assertEqual([o[0] for o in paper.orders], ["A"])
+        self.assertIn("PAS d'achat, déjà 1", self.sent[1][1])
+
+    def test_live_keys_never_mix_with_demo_keys(self):
+        env = {"ALPACA_API_KEY": "demo", "ALPACA_SECRET_KEY": "demo-s"}
+        with self.assertRaises(demo.alpaca.AlpacaError) as e:
+            demo.alpaca.load_keys(os.path.join(self.dir, "none.json"), env, live=True)
+        self.assertIn("live-setup", str(e.exception))
+        env.update(ALPACA_LIVE_API_KEY="live", ALPACA_LIVE_SECRET_KEY="live-s")
+        self.assertEqual(demo.alpaca.load_keys(None, env, live=True), ("live", "live-s"))
+        self.assertEqual(demo.alpaca.load_keys(None, env), ("demo", "demo-s"))
+        self.assertEqual(demo.alpaca.Live.BASE, "https://api.alpaca.markets")
+        self.assertEqual(demo.alpaca.Paper.BASE, "https://paper-api.alpaca.markets")
+
+    def test_run_live_refuses_until_live_setup(self):
+        cfgp = os.path.join(self.dir, "robot.json")
+        with open(cfgp, "w") as fh:
+            json.dump({"live": {"enabled": False}}, fh)
+        err = io.StringIO()
+        from contextlib import redirect_stderr
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            code = robot.main(["--config", cfgp, "--state", self.state, "run", "--live", "--once"])
+        self.assertEqual(code, 1)
+        self.assertIn("live-setup", err.getvalue())
 
 
 if __name__ == "__main__":
