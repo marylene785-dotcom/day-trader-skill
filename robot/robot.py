@@ -22,6 +22,7 @@ plafonds bas et votre « oui » tapé dans le terminal pour chaque achat.
     python3 robot/robot.py run          # tourne en continu (laisser la fenêtre ouverte)
     python3 robot/robot.py run --once   # un seul passage, puis s'arrête
     python3 robot/robot.py status       # les signaux du jour
+    python3 robot/robot.py liste tout   # surveiller les ETF principaux + 30 grandes actions
     python3 robot/robot.py demo-setup   # enregistre les clés du compte démo Alpaca
     python3 robot/robot.py run --demo   # s'exerce : passe les ordres sur le compte démo
     python3 robot/robot.py live-setup   # plus tard : active le compte RÉEL (argent réel)
@@ -66,7 +67,18 @@ exitp = _load("trader-exit", "exit")
 CONFIG = "trader/robot.json"
 STATE = "trader/robot_state.json"
 NTFY = "https://ntfy.sh"
-DEFAULT_SYMBOLS = ["AAPL", "MSFT", "NVDA", "AMZN", "TSLA", "META", "GOOGL", "AMD", "NFLX", "AVGO"]
+# Les listes toutes prêtes (robot.py liste NOM). Ce sont les plus échangées, pas une sélection de « bonnes » actions.
+PRESETS = {
+    # les ETF principaux : indices américains, grands secteurs, semi-conducteurs, or
+    "etf": ["SPY", "QQQ", "IWM", "DIA", "XLK", "XLF", "XLE", "XLV", "SMH", "GLD"],
+    # les grandes actions américaines les plus échangées
+    "actions": ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "AMD", "NFLX",
+                "JPM", "V", "MA", "UNH", "LLY", "XOM", "COST", "WMT", "HD", "BAC",
+                "ORCL", "CRM", "ADBE", "INTC", "MU", "QCOM", "PLTR", "UBER", "DIS", "KO"],
+    "petite": ["AAPL", "MSFT", "NVDA", "AMZN", "TSLA", "META", "GOOGL", "AMD", "NFLX", "AVGO"],
+}
+PRESETS["tout"] = PRESETS["etf"] + PRESETS["actions"]
+DEFAULT_SYMBOLS = PRESETS["tout"]
 DEFAULTS = {
     "symbols": DEFAULT_SYMBOLS,
     "use_watchlist": False,      # true : prendre les actions de trader/watchlist.json (trader-scanner)
@@ -529,6 +541,31 @@ et chaque achat attend votre « oui » dans le terminal. Réglable dans trader/r
     return 0
 
 
+def cmd_liste(a):
+    cfg = read_json(a.config, {})
+    if not a.nom:
+        cur = load_config(a.config)["symbols"]
+        print("Actions surveillées (%d) : %s" % (len(cur), ", ".join(cur)))
+        print("Listes prêtes : %s" % ", ".join("%s (%d)" % (k, len(v)) for k, v in sorted(PRESETS.items())))
+        print("Changer : %s robot/robot.py liste tout   (ou : liste AAPL,MSFT,SPY)" % PY)
+        return 0
+    key = a.nom.strip().lower()
+    syms = PRESETS.get(key) or [x.strip().upper() for x in a.nom.split(",") if x.strip()]
+    bad = [x for x in syms if not x.replace(".", "").isalpha() or len(x) > 6]
+    if not syms or bad:
+        print("Liste inconnue ou symbole bizarre (%s). Listes prêtes : %s" % (", ".join(bad) or a.nom,
+                                                                            ", ".join(sorted(PRESETS))))
+        return 1
+    cfg["symbols"] = syms
+    cfg["use_watchlist"] = False
+    for k, v in DEFAULTS.items():
+        cfg.setdefault(k, v)
+    write_json(a.config, cfg)
+    print("Le robot surveillera %d valeurs : %s" % (len(syms), ", ".join(syms)))
+    print("Relancez le robot (Ctrl + C, puis %s robot/robot.py run --demo) pour que ça compte." % PY)
+    return 0
+
+
 def cmd_status(a):
     state = read_json(a.state, None)
     if not state:
@@ -564,10 +601,12 @@ def main(argv=None):
     sub.add_parser("demo-setup", help="enregistre les clés du compte démo Alpaca")
     sub.add_parser("live-setup", help="active le compte RÉEL Alpaca (argent réel)")
     sub.add_parser("status", help="les signaux du jour")
+    li = sub.add_parser("liste", help="voir ou changer les actions surveillées")
+    li.add_argument("nom", nargs="?", help="etf, actions, tout, petite, ou AAPL,MSFT,SPY")
     a = p.parse_args(argv)
     try:
         return {"setup": cmd_setup, "test": cmd_test, "run": cmd_run, "status": cmd_status,
-                "demo-setup": cmd_demo_setup, "live-setup": cmd_live_setup}[a.cmd](a)
+                "demo-setup": cmd_demo_setup, "live-setup": cmd_live_setup, "liste": cmd_liste}[a.cmd](a)
     except RobotError as e:
         print(str(e), file=sys.stderr)
         return 1

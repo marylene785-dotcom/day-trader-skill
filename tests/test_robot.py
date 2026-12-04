@@ -154,6 +154,20 @@ class Robot(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual((len(calls), naps), (2, [10]))
 
+    def test_liste_presets_and_custom(self):
+        cfgp = os.path.join(self.dir, "robot.json")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(robot.main(["--config", cfgp, "liste", "tout"]), 0)
+        self.assertEqual(robot.load_config(cfgp)["symbols"][:2], ["SPY", "QQQ"])
+        self.assertEqual(len(robot.load_config(cfgp)["symbols"]), 40)
+        with redirect_stdout(io.StringIO()):
+            robot.main(["--config", cfgp, "liste", "aapl, spy"])
+        self.assertEqual(robot.load_config(cfgp)["symbols"], ["AAPL", "SPY"])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(robot.main(["--config", cfgp, "liste", "AAPL,M$FT"]), 1)
+        self.assertEqual(robot.load_config(cfgp)["symbols"], ["AAPL", "SPY"])
+        self.assertEqual(len(set(robot.PRESETS["tout"])), 40)
+
     def test_market_window(self):
         self.assertEqual(robot.market_window(ny("2026-10-19 10:00"))[0], True)
         closed, nxt = robot.market_window(ny("2026-11-26 10:00"))    # Thanksgiving

@@ -200,12 +200,35 @@ texte :
 
 | réglage | par défaut | rôle |
 | --- | --- | --- |
-| `symbols` | AAPL, MSFT, NVDA, AMZN, TSLA, META, GOOGL, AMD, NFLX, AVGO | les actions surveillées |
+| `symbols` | les 10 ETF principaux et les 30 grandes actions les plus échangées (liste `tout`) | les valeurs surveillées : changez-les avec `python robot/robot.py liste` |
 | `use_watchlist` | `false` | `true` : surveiller plutôt les actions trouvées par `/trader-scanner` |
 | `max_signals_per_day` | `3` | au-delà, plus de nouvelle entrée ce jour-là |
 | `target_r` | `2` | objectif = 2 fois la distance entre l'entrée et le stop |
 | `flat_by` | `15:55` | heure de sortie, heure de New York |
 | `no_entries_after` | `15:30` | plus de nouvelle entrée après cette heure, heure de New York |
+
+## Les valeurs surveillées
+
+```
+python robot/robot.py liste            # voir la liste actuelle
+python robot/robot.py liste tout       # 10 ETF principaux + 30 grandes actions (par défaut)
+python robot/robot.py liste etf        # seulement les ETF
+python robot/robot.py liste actions    # seulement les 30 grandes actions
+python robot/robot.py liste AAPL,SPY   # votre propre liste
+```
+
+- **ETF** : SPY (S&P 500), QQQ (Nasdaq 100), IWM (petites sociétés), DIA (Dow
+  Jones), XLK (technologie), XLF (finance), XLE (énergie), XLV (santé), SMH
+  (semi-conducteurs), GLD (or).
+- **Actions** : les 30 grandes actions américaines les plus échangées. Ce sont
+  les plus faciles à acheter et à vendre vite, pas une sélection de « bonnes »
+  actions : aucune liste ne dit d'avance lesquelles vont monter.
+- Plus de valeurs donnent plus de signaux, mais la limite d'achats par jour
+  reste la même (3 en démo). Ce sont les premiers signaux de la journée qui
+  passent.
+- **Compte réel, depuis l'Europe** : la réglementation européenne (PRIIPs)
+  empêche souvent les particuliers d'acheter des ETF américains. En démo, ça
+  marche. En réel, Alpaca peut refuser l'ordre, et le robot vous le dira.
 
 ## Les règles exactes
 
