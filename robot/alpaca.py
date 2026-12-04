@@ -47,8 +47,9 @@ def load_keys(path=None, env=None, live=False):
         pass
     except (OSError, ValueError) as e:
         raise AlpacaError("impossible de lire %s : %s" % (path, e))
-    raise AlpacaError("pas de clés Alpaca %s : lancez python3 robot/robot.py %s" % (
-        ("du compte réel", "live-setup") if live else ("du compte démo", "demo-setup")))
+    raise AlpacaError("pas de clés Alpaca %s : lancez %s robot/robot.py %s" % (
+        ("du compte réel", "python" if os.name == "nt" else "python3", "live-setup") if live
+        else ("du compte démo", "python" if os.name == "nt" else "python3", "demo-setup")))
 
 
 def save_keys(key, secret, path=KEYS, live=False):

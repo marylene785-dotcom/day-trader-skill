@@ -48,6 +48,7 @@ import urllib.request
 from decimal import Decimal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+PY = "python" if os.name == "nt" else "python3"     # la commande à taper : python sur Windows
 ROOT = os.path.dirname(HERE)
 
 
@@ -395,7 +396,7 @@ def cmd_run(a):
     broker = None
     if a.live:
         if not (cfg.get("live") or {}).get("enabled"):
-            raise RobotError("le compte réel n'est pas activé : lancez d'abord python3 robot/robot.py live-setup")
+            raise RobotError("le compte réel n'est pas activé : lancez d'abord %s robot/robot.py live-setup" % PY)
         print("\n*** COMPTE RÉEL : le robot va passer des ordres avec votre argent. ***")
         if input("Tapez REEL pour continuer : ").strip().upper() not in ("REEL", "RÉEL"):
             print("Arrêt : rien n'a été lancé.")
@@ -411,7 +412,7 @@ def cmd_run(a):
         broker = make_broker(cfg)
         print("MODE DÉMO : le robot passe lui-même les ordres sur le compte démo Alpaca (argent fictif).")
     if not cfg.get("ntfy_topic"):
-        print("Pas de canal ntfy : les alertes s'afficheront seulement ici. Lancez d'abord : python3 robot/robot.py setup")
+        print("Pas de canal ntfy : les alertes s'afficheront seulement ici. Lancez d'abord : %s robot/robot.py setup" % PY)
     syms = symbols_for(cfg)
     print("Robot démarré. Actions surveillées : %s" % ", ".join(syms))
     print((LIVE_NOTE if broker.live else DEMO_NOTE) if broker else NOTE)
@@ -457,7 +458,7 @@ def cmd_setup(a):
 def cmd_test(a):
     cfg = load_config(a.config)
     if not cfg.get("ntfy_topic"):
-        print("Pas de canal ntfy : lancez d'abord python3 robot/robot.py setup")
+        print("Pas de canal ntfy : lancez d'abord %s robot/robot.py setup" % PY)
         return 1
     return 0 if send(cfg, "Robot trader : test", "Les alertes arrivent bien.", 3, ["white_check_mark"]) else 1
 
@@ -483,7 +484,7 @@ def cmd_demo_setup(a):
     for k, v in DEFAULTS.items():
         cfg.setdefault(k, v)
     write_json(a.config, cfg)
-    print("Clés enregistrées. Lancez : python3 robot/robot.py run --demo")
+    print("Clés enregistrées. Lancez : %s robot/robot.py run --demo" % PY)
     return 0
 
 
@@ -493,12 +494,12 @@ def cmd_live_setup(a):
     print("""
 === Activer le compte RÉEL ===
 Le robot passera des ordres avec votre argent, chez Alpaca. Avant :
-  - entraînez-vous plusieurs semaines en démo (python3 robot/robot.py run --demo) ;
+  - entraînez-vous plusieurs semaines en démo (%s robot/robot.py run --demo) ;
   - n'utilisez que de l'argent que vous pouvez perdre : la plupart des day traders perdent ;
   - ce sont des signaux calculés par une règle, pas des conseils financiers.
 Par défaut : 1 000 $ de budget, 20 $ de perte max par achat, 60 $ par jour, 2 achats par jour,
 et chaque achat attend votre « oui » dans le terminal. Réglable dans trader/robot.json, partie "live".
-""")
+""" % PY)
     if input("Tapez exactement : %s\n> " % LIVE_PHRASE).strip() != LIVE_PHRASE:
         print("Phrase différente : rien n'est activé.")
         return 1
@@ -523,7 +524,7 @@ et chaque achat attend votre « oui » dans le terminal. Réglable dans trader/r
     for k, v in DEFAULTS.items():
         cfg.setdefault(k, v)
     write_json(a.config, cfg)
-    print("Compte réel activé. Lancez : python3 robot/robot.py run --live")
+    print("Compte réel activé. Lancez : %s robot/robot.py run --live" % PY)
     print("Pour le désactiver : mettez \"enabled\": false dans la partie \"live\" de %s." % a.config)
     return 0
 
