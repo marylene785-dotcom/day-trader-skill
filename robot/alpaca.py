@@ -108,6 +108,10 @@ class Account(object):
                 return None
             raise
 
+    def get_order(self, order_id):
+        """Un ordre, avec ses ordres liés (le stop et l'objectif d'un bracket) dans "legs"."""
+        return self._call("GET", "/v2/orders/" + urllib.parse.quote(order_id), query={"nested": "true"})
+
     def open_orders(self, sym):
         return self._call("GET", "/v2/orders", query={"status": "open", "symbols": sym, "nested": "true"}) or []
 

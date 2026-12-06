@@ -16,6 +16,7 @@ dans le terminal (confirm_each_order). Sans réponse à temps, pas d'achat.
 
 import importlib.util
 import os
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -61,16 +62,31 @@ def money(x):
     return ("%.2f" % float(x)).replace(".", ",") + " $"
 
 
+def signed(x):
+    return ("+" if float(x) >= 0 else "-") + money(abs(float(x)))
+
+
+def _num(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+DEAD = ("canceled", "expired", "rejected", "done_for_day", "suspended")
+
+
 class Demo(object):
     """confirm(texte, délai) -> True/False : demande le « oui » (compte réel). None = pas de question."""
 
-    def __init__(self, cfg, account, confirm=None):
+    def __init__(self, cfg, account, confirm=None, sleep=None):
         self.live = bool(getattr(account, "IS_LIVE", False))
         self.rules = dict(LIVE_DEFAULTS if self.live else DEMO_DEFAULTS)
         self.rules.update(cfg.get("live" if self.live else "demo") or {})
         self.paper = account
         self.confirm = confirm
         self.label = "Compte RÉEL" if self.live else "Compte démo"
+        self.sleep = sleep or time.sleep
 
     def check(self):
         """Lit le compte. Renvoie une phrase à afficher, ou lève AlpacaError."""
@@ -119,10 +135,21 @@ class Demo(object):
             cid = "robot-%s-%s" % (day.isoformat(), sym)
             order = self.paper.bracket_buy(sym, s["qty"], s["stop"], s["target"], cid)
             st.update(order_id=order.get("id"), qty=int(s["qty"]), max_loss=s["max_loss"])
-            return ("%s : achat au marché de %d actions envoyé à Alpaca, avec le stop à %s et l'objectif "
+            text = ("%s : achat au marché de %d actions envoyé à Alpaca, avec le stop à %s et l'objectif "
                     "à %s posés chez Alpaca. Perte max au stop : %s (limité par %s)." % (
                         L, s["qty"], money(s["stop"]), money(s["target"]), money(s["max_loss"]),
                         BOUND.get(s["bound_by"], s["bound_by"])))
+            self.sleep(2)                      # un ordre au marché s'exécute en une ou deux secondes
+            try:
+                if self._apply_entry(st, self.paper.get_order(st["order_id"])):
+                    st["entry_reported"] = True
+                    text += "\nExécuté : %d actions à %s (coût %s)." % (
+                        st["entry_qty"], money(st["entry_fill"]), money(st["entry_qty"] * st["entry_fill"]))
+                else:
+                    text += "\nPas encore exécuté : je vous préviens dès que c'est fait."
+            except alpaca.AlpacaError:
+                pass
+            return text
         except (alpaca.AlpacaError, size.SizeError) as e:
             st["order_error"] = str(e)
             return "%s : ordre NON passé (%s)." % (L, e)
@@ -134,25 +161,102 @@ class Demo(object):
         return "%s : le %s posé chez Alpaca vend automatiquement les %d actions." % (
             self.label, "stop" if st.get("exit") == "stop" else "l'objectif", st.get("qty", 0))
 
-    def flatten(self, sym, st):
-        if not st.get("order_id"):
+    def flatten(self, sym, st, state=None):
+        if not st.get("order_id") or st.get("exit_reported"):
             return None
         try:
             r = self.paper.close(sym)
         except alpaca.AlpacaError as e:
             return "%s : vente de fin de journée NON passée (%s). VENDEZ À LA MAIN sur Alpaca." % (self.label, e)
         st["flattened"] = True
-        return ("%s : position vendue au marché, ordres restants annulés." % self.label if r is not None
-                else "%s : plus de position sur %s, rien à vendre." % (self.label, sym))
+        if r is None:
+            return "%s : plus de position sur %s, rien à vendre." % (self.label, sym)
+        st["exit_order_id"] = r.get("id")
+        self.sleep(2)
+        try:
+            o = self.paper.get_order(st["exit_order_id"]) if st.get("exit_order_id") else None
+        except alpaca.AlpacaError:
+            o = None
+        if o and st.get("entry_fill") is not None and _num(o.get("filled_avg_price")) and _num(o.get("filled_qty")):
+            return self._exit(sym, st, "fin de journée", o, state)[1]
+        return "%s : position vendue au marché, ordres restants annulés. Le prix suit dès qu'Alpaca confirme." % self.label
+
+    # ------------------------------------------------ les vrais prix, lus chez Alpaca
+
+    def _apply_entry(self, st, o):
+        qty, price = _num(o.get("filled_qty")), _num(o.get("filled_avg_price"))
+        if qty and price:
+            st.update(entry_fill=price, entry_qty=int(qty))
+            return True
+        return False
+
+    def day_result(self, state):
+        return sum(x.get("pnl", 0.0) for x in (state or {}).get("symbols", {}).values())
+
+    def _exit(self, sym, st, kind, o, state):
+        price = _num(o.get("filled_avg_price"))
+        qty = int(_num(o.get("filled_qty")) or st.get("entry_qty") or 0)
+        pnl = round((price - st["entry_fill"]) * qty, 2)
+        pct = 100.0 * (price / st["entry_fill"] - 1)
+        st.update(exit_fill=price, exit_kind=kind, pnl=pnl, exit_reported=True)
+        msg = ("%s : %d actions vendues à %s (achetées à %s), %s.\nRésultat : %s (%s %%).\n"
+               "Résultat du jour : %s." % (
+                   self.label, qty, money(price), money(st["entry_fill"]),
+                   {"stop": "le stop a été touché", "objectif": "l'objectif a été atteint",
+                    "fin de journée": "vente de fin de journée"}[kind],
+                   signed(pnl), ("%+.2f" % pct).replace(".", ","), signed(self.day_result(state))))
+        title = "%s %s (%s) : %s" % ("GAIN" if pnl > 0 else "PERTE" if pnl < 0 else "VENTE", sym, kind, signed(pnl))
+        return (title, msg, 4, ["moneybag"] if pnl > 0 else ["small_red_triangle_down"] if pnl < 0 else ["white_circle"])
+
+    def poll(self, state):
+        """Demande à Alpaca ce qui a vraiment été exécuté. Renvoie les notifications à envoyer."""
+        out = []
+        for sym, st in sorted(state["symbols"].items()):
+            if not st.get("order_id") or st.get("exit_reported") or st.get("order_dead"):
+                continue
+            try:
+                o = self.paper.get_order(st["order_id"])
+                if st.get("entry_fill") is None:
+                    if not self._apply_entry(st, o):
+                        if str(o.get("status")) in DEAD:
+                            st["order_dead"] = o.get("status")
+                            out.append(("ACHAT NON EXÉCUTÉ %s" % sym, "%s : l'achat de %s n'a pas été exécuté "
+                                        "(statut Alpaca : %s)." % (self.label, sym, o.get("status")), 4, ["x"]))
+                        continue
+                if not st.get("entry_reported"):
+                    st["entry_reported"] = True
+                    out.append(("ACHAT EXÉCUTÉ %s" % sym, "%s : %d actions %s achetées à %s (coût %s)." % (
+                        self.label, st["entry_qty"], sym, money(st["entry_fill"]),
+                        money(st["entry_qty"] * st["entry_fill"])), 3, ["shopping_cart"]))
+                leg = next((x for x in o.get("legs") or [] if x.get("status") == "filled"), None)
+                if leg:
+                    out.append(self._exit(sym, st, "objectif" if leg.get("type") == "limit" else "stop", leg, state))
+                elif st.get("exit_order_id"):
+                    e = self.paper.get_order(st["exit_order_id"])
+                    if _num(e.get("filled_avg_price")) and _num(e.get("filled_qty")):
+                        out.append(self._exit(sym, st, "fin de journée", e, state))
+            except alpaca.AlpacaError as e:
+                print("%s : Alpaca n'a pas répondu (%s)" % (sym, e))
+        return out
 
     def summary(self, state):
         """Le bilan du jour."""
         traded = [(s, st) for s, st in sorted(state["symbols"].items()) if st.get("order_id")]
         lines = []
         for sym, st in traded:
-            lines.append("- %s : %d actions, entrée selon la règle %s, %s" % (
-                sym, st.get("qty", 0), money(st["entry"]),
-                "sortie : %s" % st["exit"] if st.get("exit") else "pas de sortie vue"))
+            if st.get("pnl") is not None and st.get("exit_fill") is not None:
+                lines.append("- %s : %d actions, achat %s, vente %s (%s) : %s" % (
+                    sym, st.get("entry_qty", 0), money(st["entry_fill"]), money(st["exit_fill"]),
+                    st.get("exit_kind"), signed(st["pnl"])))
+            elif st.get("order_dead"):
+                lines.append("- %s : achat non exécuté (%s)" % (sym, st["order_dead"]))
+            elif st.get("entry_fill") is not None:
+                lines.append("- %s : %d actions achetées à %s, vente pas encore confirmée par Alpaca" % (
+                    sym, st.get("entry_qty", 0), money(st["entry_fill"])))
+            else:
+                lines.append("- %s : achat envoyé, exécution pas encore confirmée" % sym)
+        if traded:
+            lines.append("Résultat des trades du jour : %s" % signed(self.day_result(state)))
         try:
             acct = self.paper.account()
             eq, last = float(acct.get("equity") or 0), float(acct.get("last_equity") or 0)

@@ -108,6 +108,20 @@ pour les robots. C'est aussi le courtier déjà prévu par `/trader-broker`.
 
 ### Ce qu'il fait en mode démo
 
+**Les notifications de vos trades** utilisent les vrais prix confirmés par
+Alpaca, pas des estimations :
+
+- 🛒 **ACHAT EXÉCUTÉ** : le nombre d'actions et le prix réellement payé.
+- 💰 **GAIN TSLA (objectif) : +98,02 $** ou 🔻 **PERTE TSLA (stop) : -50,70 $** :
+  le prix de vente réel, le résultat en dollars et en pourcentage, et le
+  résultat cumulé de la journée.
+- ⏰ **SORTIE : fin de journée** : la vente de 21 h 55, avec son résultat.
+- 📊 **Bilan du jour** : chaque trade (achat, vente, résultat), le total du
+  jour et la valeur du compte.
+
+Le robot interroge Alpaca toutes les 5 minutes, donc une notification peut
+arriver quelques minutes après la vente.
+
 - **Au signal d'entrée** : il calcule le nombre d'actions avec les règles de
   `trader-budget` (au plus 50 $ de perte si le stop est touché, au plus 75 %
   de 5 000 $ par position, en gardant 10 % de réserve). Il envoie ensuite un

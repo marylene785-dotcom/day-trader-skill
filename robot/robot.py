@@ -298,10 +298,20 @@ def run_once(cfg, now_utc, state_path=STATE, get_chart=None, notify=None, offlin
             sent += 1
         time.sleep(0 if offline else entry.PAUSE)
     local = entry.to_eastern(now_utc)
+    if broker:
+        for title, msg, prio, tags in broker.poll(state):      # les vrais achats et ventes, avec gain ou perte
+            notify(title, msg + "\n\n" + (LIVE_NOTE if broker.live else DEMO_NOTE), prio, tags)
+            sent += 1
     if broker and not state.get("summary_sent") and local.time() >= flat_by_time(day, cfg):
         for sym, st in sorted(state["symbols"].items()):
-            if st.get("order_id") and not st.get("flattened"):
-                broker.flatten(sym, st)
+            if st.get("order_id") and not st.get("flattened") and not st.get("exit_reported"):
+                text = broker.flatten(sym, st, state)
+                if text:
+                    notify("SORTIE %s : fin de journée" % sym, text, 4, ["alarm_clock"])
+                    sent += 1
+        for title, msg, prio, tags in broker.poll(state):
+            notify(title, msg, prio, tags)
+            sent += 1
         state["summary_sent"] = True
         notify("Bilan du jour (%s)" % broker.label.lower(), broker.summary(state), 3, ["bar_chart"])
         sent += 1
@@ -320,7 +330,9 @@ def with_broker(broker, sym, st, before, alerts, chart, day, state=None):
                 extra = broker.on_entry(sym, st, day, last, state)
         elif title.startswith("SORTIE"):
             if st.get("exit") == "fin de journée":
-                extra = broker.flatten(sym, st)
+                extra = broker.flatten(sym, st, state)
+            elif st.get("order_id"):
+                continue        # la vraie vente, avec son prix et le gain ou la perte, vient d'Alpaca (poll)
             else:
                 extra = broker.on_exit(sym, st)
         head = msg.partition("\n\n" + NOTE)[0]

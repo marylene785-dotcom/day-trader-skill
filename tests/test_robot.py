@@ -225,9 +225,19 @@ demo = load("robot", "demo")
 class FakePaper(object):
     """A stand-in for the Alpaca paper account."""
 
-    def __init__(self, cash=4500.0, equity=10000.0, last_equity=10000.0, fail=None):
+    def __init__(self, cash=4500.0, equity=10000.0, last_equity=10000.0, fail=None, fill=102.43):
         self.cash, self.equity, self.last_equity, self.fail = cash, equity, last_equity, fail
-        self.orders, self.closed = [], []
+        self.orders, self.closed, self.book, self.fill = [], [], {}, fill
+
+    def get_order(self, oid):
+        return self.book[oid]
+
+    def fill_leg(self, sym_index, kind, price):
+        """Alpaca fills the bracket's stop ('stop') or take-profit ('limit') leg."""
+        o = self.book["o-%d" % sym_index]
+        for leg in o["legs"]:
+            if leg["type"] == kind:
+                leg.update(status="filled", filled_avg_price=str(price), filled_qty=o["filled_qty"])
 
     def account(self):
         return {"cash": str(self.cash), "equity": str(self.equity), "last_equity": str(self.last_equity)}
@@ -236,11 +246,20 @@ class FakePaper(object):
         if self.fail:
             raise demo.alpaca.AlpacaError(self.fail)
         self.orders.append((sym, qty, stop, target, cid))
-        return {"id": "o-%d" % len(self.orders)}
+        oid = "o-%d" % len(self.orders)
+        filled = self.fill is not None
+        self.book[oid] = {"id": oid, "status": "filled" if filled else "new",
+                          "filled_qty": str(qty) if filled else "0",
+                          "filled_avg_price": str(self.fill) if filled else None,
+                          "legs": [{"type": "limit", "status": "new"}, {"type": "stop", "status": "new"}]}
+        return {"id": oid}
 
     def close(self, sym):
         self.closed.append(sym)
-        return {"id": "c"}
+        n = [o[0] for o in self.orders].index(sym) + 1
+        self.book["c-%d" % n] = {"id": "c-%d" % n, "status": "filled", "filled_avg_price": "103.00",
+                                 "filled_qty": self.book["o-%d" % n]["filled_qty"]}
+        return {"id": "c-%d" % n}
 
 
 class DemoMode(unittest.TestCase):
@@ -254,7 +273,7 @@ class DemoMode(unittest.TestCase):
         shutil.rmtree(self.dir)
 
     def run_at(self, when, rows, paper):
-        broker = demo.Demo(self.cfg, paper)
+        broker = demo.Demo(self.cfg, paper, sleep=lambda s: None)
         with redirect_stdout(io.StringIO()):
             st, n = robot.run_once(self.cfg, ny(when), self.state, get_chart=lambda s: chart(rows, s),
                                    notify=lambda t, m, p, g: self.sent.append((t, m)), broker=broker)
@@ -296,7 +315,55 @@ class DemoMode(unittest.TestCase):
         self.assertEqual(paper.closed, ["DEMO"])
         titles = [t for t, m in self.sent]
         self.assertEqual(titles.count("Bilan du jour (compte démo)"), 1)
-        self.assertIn("position vendue", dict(self.sent)["SORTIE DEMO : fin de journée"])
+        self.assertIn("vendues à 103,00 $", dict(self.sent)["SORTIE DEMO : fin de journée"])
+
+    def test_the_real_fill_price_is_in_the_entry_note(self):
+        self.run_at("2026-10-19 09:51", BREAK, FakePaper())
+        self.assertIn("Exécuté : 26 actions à 102,43 $ (coût 2663,18 $)", self.sent[0][1])
+
+    def test_a_stop_fill_sends_the_loss_once(self):
+        paper = FakePaper()
+        self.run_at("2026-10-19 09:51", BREAK, paper)
+        paper.fill_leg(1, "stop", 100.48)
+        rows = BREAK + [(102.5, 100.40, 100.60)]
+        self.run_at("2026-10-19 09:56", rows, paper)
+        self.run_at("2026-10-19 10:01", rows + [(101, 100, 100.5)], paper)
+        titles = [t for t, m in self.sent]
+        self.assertEqual(titles[1:], ["PERTE DEMO (stop) : -50,70 $"])   # (100.48 - 102.43) x 26
+        msg = self.sent[1][1]
+        self.assertIn("26 actions vendues à 100,48 $ (achetées à 102,43 $)", msg)
+        self.assertIn("-1,90 %", msg)
+        self.assertNotIn("SORTIE DEMO : stop", " ".join(titles))       # no guess from Yahoo bars
+
+    def test_a_target_fill_sends_the_gain(self):
+        paper = FakePaper()
+        self.run_at("2026-10-19 09:51", BREAK, paper)
+        paper.fill_leg(1, "limit", 106.20)
+        self.run_at("2026-10-19 09:56", BREAK + [(106.3, 102, 106)], paper)
+        self.assertEqual(self.sent[-1][0], "GAIN DEMO (objectif) : +98,02 $")
+
+    def test_a_late_fill_is_announced_then_the_flat_sale_has_its_result(self):
+        paper = FakePaper(fill=None)
+        self.run_at("2026-10-19 09:51", BREAK, paper)
+        self.assertIn("Pas encore exécuté", self.sent[0][1])
+        paper.book["o-1"].update(status="filled", filled_qty="26", filled_avg_price="102.43")
+        rows = BREAK + [(102.6, 101.5, 102.2)] * 74
+        self.run_at("2026-10-19 09:56", rows[:5], paper)
+        self.assertEqual(self.sent[1][0], "ACHAT EXÉCUTÉ DEMO")
+        self.run_at("2026-10-19 15:56", rows, paper)
+        flat = dict(self.sent)["SORTIE DEMO : fin de journée"]
+        self.assertIn("vendues à 103,00 $", flat)
+        self.assertIn("Résultat : +14,82 $", flat)                     # (103.00 - 102.43) x 26
+        summary = dict(self.sent)["Bilan du jour (compte démo)"]
+        self.assertIn("achat 102,43 $, vente 103,00 $ (fin de journée) : +14,82 $", summary)
+        self.assertIn("Résultat des trades du jour : +14,82 $", summary)
+
+    def test_a_rejected_buy_is_said(self):
+        paper = FakePaper(fill=None)
+        self.run_at("2026-10-19 09:51", BREAK, paper)
+        paper.book["o-1"]["status"] = "rejected"
+        self.run_at("2026-10-19 09:56", BREAK + [(102.6, 101.5, 102.2)], paper)
+        self.assertEqual(self.sent[-1][0], "ACHAT NON EXÉCUTÉ DEMO")
 
     def test_paper_client_refuses_other_hosts_and_reads_errors(self):
         import urllib.error
@@ -331,7 +398,7 @@ class FakeLive(FakePaper):
 
 class LiveMode(DemoMode):
     def run_live(self, when, rows, live, confirm):
-        broker = demo.Demo(self.cfg, live, confirm=confirm)
+        broker = demo.Demo(self.cfg, live, confirm=confirm, sleep=lambda s: None)
         with redirect_stdout(io.StringIO()):
             st, n = robot.run_once(self.cfg, ny(when), self.state, get_chart=lambda s: chart(rows, s),
                                    notify=lambda t, m, p, g: self.sent.append((t, m)), broker=broker)
