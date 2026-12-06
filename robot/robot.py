@@ -313,10 +313,17 @@ def run_once(cfg, now_utc, state_path=STATE, get_chart=None, notify=None, offlin
             notify(title, msg, prio, tags)
             sent += 1
         state["summary_sent"] = True
-        notify("Bilan du jour (%s)" % broker.label.lower(), broker.summary(state), 3, ["bar_chart"])
+        journal = os.path.join(os.path.dirname(state_path) or ".",
+                               "robot_journal_%s.json" % ("reel" if broker.live else "demo"))
+        notify("Bilan du jour (%s) : %s" % (broker.label.lower(), demo_signed(broker.day_result(state))),
+               broker.summary(state, journal), 3, ["bar_chart"])
         sent += 1
     write_json(state_path, state)
     return state, sent
+
+
+def demo_signed(x):
+    return ("+" if x >= 0 else "-") + fmt(abs(x))
 
 
 def with_broker(broker, sym, st, before, alerts, chart, day, state=None):

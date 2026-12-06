@@ -116,8 +116,16 @@ Alpaca, pas des estimations :
   le prix de vente réel, le résultat en dollars et en pourcentage, et le
   résultat cumulé de la journée.
 - ⏰ **SORTIE : fin de journée** : la vente de 21 h 55, avec son résultat.
-- 📊 **Bilan du jour** : chaque trade (achat, vente, résultat), le total du
-  jour et la valeur du compte.
+- 📊 **Bilan du jour**, vers 21 h 55, avec le résultat du jour dans le titre :
+  - la valeur du compte et sa variation depuis la veille ;
+  - chaque trade du jour (achat, vente, gain ou perte), le résultat du jour,
+    les gagnants et les perdants ;
+  - les signaux non pris, et pourquoi (limite du jour, plan refusé…) ;
+  - **depuis le début** : le nombre de jours, de trades et de gagnants, le
+    résultat cumulé, le meilleur et le pire jour, et la valeur du compte
+    au départ et aujourd'hui. L'historique est gardé dans
+    `trader/robot_journal_demo.json` (et `robot_journal_reel.json` pour le
+    compte réel).
 
 Le robot interroge Alpaca toutes les 5 minutes, donc une notification peut
 arriver quelques minutes après la vente.

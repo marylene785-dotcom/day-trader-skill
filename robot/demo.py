@@ -164,6 +164,16 @@ class Demo(object):
     def flatten(self, sym, st, state=None):
         if not st.get("order_id") or st.get("exit_reported"):
             return None
+        try:                                   # le stop ou l'objectif a peut-être déjà vendu chez Alpaca
+            o = self.paper.get_order(st["order_id"])
+            if st.get("entry_fill") is None:
+                self._apply_entry(st, o)
+            leg = next((x for x in o.get("legs") or [] if x.get("status") == "filled"), None)
+            if leg and st.get("entry_fill") is not None:
+                st["flattened"] = True
+                return self._exit(sym, st, "objectif" if leg.get("type") == "limit" else "stop", leg, state)[1]
+        except alpaca.AlpacaError:
+            pass
         try:
             r = self.paper.close(sym)
         except alpaca.AlpacaError as e:
@@ -239,34 +249,106 @@ class Demo(object):
                 print("%s : Alpaca n'a pas répondu (%s)" % (sym, e))
         return out
 
-    def summary(self, state):
-        """Le bilan du jour."""
-        traded = [(s, st) for s, st in sorted(state["symbols"].items()) if st.get("order_id")]
-        lines = []
-        for sym, st in traded:
-            if st.get("pnl") is not None and st.get("exit_fill") is not None:
-                lines.append("- %s : %d actions, achat %s, vente %s (%s) : %s" % (
-                    sym, st.get("entry_qty", 0), money(st["entry_fill"]), money(st["exit_fill"]),
-                    st.get("exit_kind"), signed(st["pnl"])))
-            elif st.get("order_dead"):
-                lines.append("- %s : achat non exécuté (%s)" % (sym, st["order_dead"]))
-            elif st.get("entry_fill") is not None:
-                lines.append("- %s : %d actions achetées à %s, vente pas encore confirmée par Alpaca" % (
-                    sym, st.get("entry_qty", 0), money(st["entry_fill"])))
-            else:
-                lines.append("- %s : achat envoyé, exécution pas encore confirmée" % sym)
-        if traded:
-            lines.append("Résultat des trades du jour : %s" % signed(self.day_result(state)))
+    def summary(self, state, journal_path=None):
+        """Le bilan complet du jour, plus l'historique depuis le premier jour (journal_path)."""
+        syms = state.get("symbols", {})
+        traded = [(s, st) for s, st in sorted(syms.items()) if st.get("order_id")]
+        out = ["Bilan du %s" % state.get("date", "")]
+
+        # 1. le compte
+        eq = None
         try:
             acct = self.paper.account()
             eq, last = float(acct.get("equity") or 0), float(acct.get("last_equity") or 0)
-            head = "Valeur du %s : %s (%s%s depuis hier)." % (self.label.lower(),
-                                                             money(eq), "+" if eq >= last else "-",
-                                                             money(abs(eq - last)))
+            out.append("Valeur du %s : %s (%s depuis hier)." % (self.label.lower(), money(eq), signed(eq - last)))
         except alpaca.AlpacaError as e:
-            head = "%s illisible : %s" % (self.label, e)
+            out.append("%s illisible : %s" % (self.label, e))
+
+        # 2. les trades
+        out.append("")
+        out.append("TRADES DU JOUR (%d)" % len(traded))
+        closed = [st for _, st in traded if st.get("pnl") is not None and st.get("exit_fill") is not None]
+        for sym, st in traded:
+            if st in closed:
+                out.append("- %s : %d actions, achat %s, vente %s (%s) : %s" % (
+                    sym, st.get("entry_qty", 0), money(st["entry_fill"]), money(st["exit_fill"]),
+                    st.get("exit_kind"), signed(st["pnl"])))
+            elif st.get("order_dead"):
+                out.append("- %s : achat non exécuté (%s)" % (sym, st["order_dead"]))
+            elif st.get("entry_fill") is not None:
+                out.append("- %s : %d actions achetées à %s, vente pas encore confirmée : VÉRIFIEZ sur Alpaca" % (
+                    sym, st.get("entry_qty", 0), money(st["entry_fill"])))
+            else:
+                out.append("- %s : achat envoyé, exécution pas confirmée : VÉRIFIEZ sur Alpaca" % sym)
         if not traded:
-            lines.append("Aucun achat aujourd'hui.")
-        tail = ("\nArgent RÉEL. Vérifiez vos positions dans l'application Alpaca." if self.live else
-                "\nC'est de l'argent fictif : un entraînement, pas une promesse de résultats réels.")
-        return head + "\n" + "\n".join(lines) + tail
+            out.append("Aucun achat aujourd'hui.")
+        wins = sum(1 for st in closed if st["pnl"] > 0)
+        losses = sum(1 for st in closed if st["pnl"] < 0)
+        day = self.day_result(state)
+        if closed:
+            out.append("Résultat du jour : %s (%d gagnant%s, %d perdant%s)" % (
+                signed(day), wins, "s" if wins > 1 else "", losses, "s" if losses > 1 else ""))
+
+        # 3. les signaux non pris, et pourquoi
+        missed = []
+        for sym, st in sorted(syms.items()):
+            if st.get("order_id"):
+                continue
+            why = st.get("order_error") or (st.get("why") if st.get("phase") == "skipped" else None)
+            if why:
+                missed.append("- %s : %s" % (sym, why[:110]))
+        out.append("")
+        out.append("SIGNAUX NON PRIS (%d)" % len(missed))
+        out.extend(missed[:10] or ["Aucun."])
+        if len(missed) > 10:
+            out.append("… et %d autres." % (len(missed) - 10))
+        out.append("%d valeurs surveillées." % len(syms))
+
+        # 4. l'historique, jour après jour
+        if journal_path:
+            hist = self._journal(journal_path, state.get("date"), len(closed), wins, losses, day, eq)
+            n_days = len(hist)
+            t = sum(d["trades"] for d in hist)
+            w = sum(d["wins"] for d in hist)
+            total = sum(d["pnl"] for d in hist)
+            out.append("")
+            out.append("DEPUIS LE DÉBUT (%d jour%s de bourse, depuis le %s)" % (
+                n_days, "s" if n_days > 1 else "", hist[0]["date"]))
+            out.append("Trades : %d, dont %d gagnant%s (%s)" % (
+                t, w, "s" if w > 1 else "", "%d %%" % round(100.0 * w / t) if t else "pas encore de trade"))
+            out.append("Résultat cumulé : %s" % signed(total))
+            if t:
+                best = max(hist, key=lambda d: d["pnl"])
+                worst = min(hist, key=lambda d: d["pnl"])
+                out.append("Meilleur jour : %s (%s), pire jour : %s (%s)" % (
+                    signed(best["pnl"]), best["date"], signed(worst["pnl"]), worst["date"]))
+            first_eq = next((d["equity"] for d in hist if d.get("equity")), None)
+            if eq and first_eq:
+                out.append("Valeur du compte : %s au départ, %s aujourd'hui (%s)" % (
+                    money(first_eq), money(eq), signed(eq - first_eq)))
+
+        out.append("")
+        out.append("Argent RÉEL. Vérifiez vos positions dans l'application Alpaca." if self.live else
+                   "C'est de l'argent fictif : un entraînement, pas une promesse de résultats réels.")
+        return "\n".join(out)
+
+    def _journal(self, path, date, trades, wins, losses, pnl, equity):
+        """Garde une ligne par jour de bourse (la plus récente remplace celle du même jour)."""
+        import json
+        try:
+            with open(path, encoding="utf-8") as fh:
+                hist = json.load(fh)
+        except (OSError, ValueError):
+            hist = []
+        hist = [d for d in hist if d.get("date") != date]
+        hist.append({"date": date, "trades": trades, "wins": wins, "losses": losses,
+                     "pnl": round(pnl, 2), "equity": equity})
+        hist.sort(key=lambda d: d["date"])
+        d = os.path.dirname(path)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(hist, fh, indent=2)
+        os.replace(tmp, path)
+        return hist

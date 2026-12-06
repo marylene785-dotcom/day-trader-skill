@@ -21,12 +21,22 @@ TSLA = os.path.join(FIX, "trader-entry", "TSLA-2026-10-19-5m.json")
 
 def chart(rows, sym="DEMO"):
     """rows: (high, low, close) per 5-minute bar from 9:30."""
-    bars = [{"t": OPEN_TS + 300 * i, "o": c, "h": h, "l": lo, "c": c, "v": 1000} for i, (h, lo, c) in enumerate(rows)]
+    shift = 0
+    if rows and rows[0][0] == "SHIFT":
+        shift, rows = rows[0][1], rows[1:]
+    bars = [{"t": OPEN_TS + shift + 300 * i, "o": c, "h": h, "l": lo, "c": c, "v": 1000}
+            for i, (h, lo, c) in enumerate(rows)]
     return {"symbol": sym, "meta": {}, "bars": bars, "prev_close": 100.0, "data_time": None}
 
 
 RANGE = [(101, 99, 100), (102, 99.5, 101), (101.5, 100, 101)]     # high 102, low 99: stop 100.50
 BREAK = RANGE + [(102.5, 101, 102.40)]                             # the 9:45 bar closes above 102: the signal comes at 9:50
+
+
+def BREAK_ON(day, extra=0):
+    """BREAK (plus `extra` flat bars) moved to another session day."""
+    shift = int((datetime.date.fromisoformat(day) - datetime.date(2026, 10, 19)).days) * 86400
+    return [("SHIFT", shift)] + BREAK + [(102.6, 101.5, 102.2)] * extra
 
 
 def ny(text):
@@ -257,6 +267,8 @@ class FakePaper(object):
     def close(self, sym):
         self.closed.append(sym)
         n = [o[0] for o in self.orders].index(sym) + 1
+        if any(leg["status"] == "filled" for leg in self.book["o-%d" % n]["legs"]):
+            return None                      # the bracket already sold: no position left
         self.book["c-%d" % n] = {"id": "c-%d" % n, "status": "filled", "filled_avg_price": "103.00",
                                  "filled_qty": self.book["o-%d" % n]["filled_qty"]}
         return {"id": "c-%d" % n}
@@ -314,7 +326,7 @@ class DemoMode(unittest.TestCase):
         self.run_at("2026-10-19 15:59", rows, paper)
         self.assertEqual(paper.closed, ["DEMO"])
         titles = [t for t, m in self.sent]
-        self.assertEqual(titles.count("Bilan du jour (compte démo)"), 1)
+        self.assertEqual(sum(t.startswith("Bilan du jour (compte démo) : ") for t in titles), 1)
         self.assertIn("vendues à 103,00 $", dict(self.sent)["SORTIE DEMO : fin de journée"])
 
     def test_the_real_fill_price_is_in_the_entry_note(self):
@@ -354,9 +366,38 @@ class DemoMode(unittest.TestCase):
         flat = dict(self.sent)["SORTIE DEMO : fin de journée"]
         self.assertIn("vendues à 103,00 $", flat)
         self.assertIn("Résultat : +14,82 $", flat)                     # (103.00 - 102.43) x 26
-        summary = dict(self.sent)["Bilan du jour (compte démo)"]
+        self.assertIn("Bilan du jour (compte démo) : +14,82 $", dict(self.sent))
+        summary = dict(self.sent)["Bilan du jour (compte démo) : +14,82 $"]
         self.assertIn("achat 102,43 $, vente 103,00 $ (fin de journée) : +14,82 $", summary)
-        self.assertIn("Résultat des trades du jour : +14,82 $", summary)
+        self.assertIn("Résultat du jour : +14,82 $ (1 gagnant, 0 perdant)", summary)
+
+    def test_the_full_report_with_missed_signals_and_history(self):
+        self.cfg["symbols"] = ["A", "B"]
+        self.cfg["demo"] = {"max_orders_per_day": 1}
+        rows = BREAK + [(102.6, 101.5, 102.2)] * 74
+        # day 1: A trades (flat sale +14.82), B triggers but the daily cap blocks it
+        paper = FakePaper()
+        self.run_at("2026-10-19 09:51", BREAK, paper)
+        self.run_at("2026-10-19 15:56", rows, paper)
+        title, report = [x for x in self.sent if x[0].startswith("Bilan")][0]
+        self.assertEqual(title, "Bilan du jour (compte démo) : +14,82 $")
+        for line in ("TRADES DU JOUR (1)", "- A : 26 actions, achat 102,43 $, vente 103,00 $ (fin de journée) : +14,82 $",
+                     "SIGNAUX NON PRIS (1)", "- B : limite d'achats du jour", "2 valeurs surveillées.",
+                     "DEPUIS LE DÉBUT (1 jour de bourse, depuis le 2026-10-19)",
+                     "Trades : 1, dont 1 gagnant (100 %)", "Résultat cumulé : +14,82 $"):
+            self.assertIn(line, report)
+        # day 2: A hits its stop at Alpaca (-50.70), the history adds up
+        self.sent = []
+        paper2 = FakePaper(equity=9964.12)
+        self.run_at("2026-10-20 09:51", BREAK_ON("2026-10-20"), paper2)
+        paper2.fill_leg(1, "stop", 100.48)
+        self.run_at("2026-10-20 15:56", BREAK_ON("2026-10-20", 74), paper2)
+        report = [m for t, m in self.sent if t.startswith("Bilan")][0]
+        self.assertIn("DEPUIS LE DÉBUT (2 jours de bourse, depuis le 2026-10-19)", report)
+        self.assertIn("Trades : 2, dont 1 gagnant (50 %)", report)
+        self.assertIn("Résultat cumulé : -35,88 $", report)
+        self.assertIn("Meilleur jour : +14,82 $ (2026-10-19), pire jour : -50,70 $ (2026-10-20)", report)
+        self.assertIn("Valeur du compte : 10000,00 $ au départ, 9964,12 $ aujourd'hui (-35,88 $)", report)
 
     def test_a_rejected_buy_is_said(self):
         paper = FakePaper(fill=None)
