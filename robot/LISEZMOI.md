@@ -56,6 +56,13 @@ Laissez la fenêtre ouverte et l'ordinateur allumé, sans mise en veille,
 jusqu'à 22 h. Si vous le lancez plus tôt, il attend l'ouverture tout seul.
 Pour l'arrêter, faites **Ctrl + C**.
 
+Tout ce que la fenêtre affiche est aussi écrit dans `trader/robot_log.txt` :
+si le robot s'est arrêté ou n'a rien envoyé, ouvrez ce fichier (ou envoyez-le)
+pour voir ce qui s'est passé. Une panne passagère (réseau, Yahoo, Alpaca) ne
+l'arrête plus : il note l'erreur et réessaie une minute plus tard. Sous Windows,
+il coupe aussi le mode « Sélectionner » de sa fenêtre, qui le mettait en pause
+après un simple clic.
+
 Autres commandes :
 
 | commande | ce qu'elle fait |

@@ -76,6 +76,22 @@ def _num(x):
 DEAD = ("canceled", "expired", "rejected", "done_for_day", "suspended")
 
 
+def refusal_fr(s, rules):
+    """La raison du refus de trader-budget, en français."""
+    if s["qty"] > 0 and s.get("reward_risk") is not None and _num(rules.get("min_reward_risk")) \
+            and s["reward_risk"] < float(rules["min_reward_risk"]):
+        return ("le prix est déjà monté à %s : le gain possible jusqu'à l'objectif (%s) n'est plus que %.2f fois "
+                "la perte possible jusqu'au stop (%s), sous votre minimum de %s" % (
+                    money(s["entry"]), money(s["target"]), s["reward_risk"], money(s["stop"]),
+                    rules["min_reward_risk"]))
+    if s["qty"] <= 0 and s.get("bound_by") == "max loss":
+        return "une seule action risque déjà plus que votre perte max de %s par achat" % money(
+            rules.get("max_loss_per_trade_usd", 0))
+    if s["qty"] <= 0:
+        return "une seule action coûte plus que votre limite (%s)" % BOUND.get(s.get("bound_by"), s.get("bound_by"))
+    return s["refusal"] or "0 action"
+
+
 class Demo(object):
     """confirm(texte, délai) -> True/False : demande le « oui » (compte réel). None = pas de question."""
 
@@ -122,7 +138,7 @@ class Demo(object):
             s = size.size_trade(plan, self.rules, budget=min(float(self.rules["budget"]), cash),
                                 price=last_price, today=day.isoformat())
             if s["refusal"] or s["qty"] <= 0:
-                st["order_error"] = s["refusal"] or "0 action"
+                st["order_error"] = refusal_fr(s, self.rules)
                 return "%s : PAS d'achat (%s)." % (L, st["order_error"])
             if self.live and self.rules.get("confirm_each_order", True):
                 question = ("\n*** ARGENT RÉEL ***\nAcheter %d actions %s au marché (environ %s) ?\n"

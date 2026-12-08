@@ -313,6 +313,34 @@ class DemoMode(unittest.TestCase):
         self.assertIn("ordre NON passé", self.sent[0][1])
         self.assertNotIn("order_id", st["symbols"]["DEMO"])
 
+    def test_no_exit_alert_for_a_buy_that_was_never_placed(self):
+        paper = FakePaper(fail="Alpaca a répondu 422 : insufficient buying power")
+        self.run_at("2026-10-19 09:51", BREAK, paper)
+        self.run_at("2026-10-19 09:56", BREAK + [(106.5, 102.3, 106.3)], paper)
+        self.assertEqual([t for t, m in self.sent if t.startswith("SORTIE")], [])
+
+    def test_a_reward_risk_refusal_is_explained_in_french(self):
+        s = {"qty": 10, "reward_risk": 0.27, "entry": 346.48, "target": 346.96, "stop": 344.68,
+             "refusal": "reward:risk 0.27 ...", "bound_by": "max loss"}
+        text = demo.refusal_fr(s, {"min_reward_risk": 1.0, "max_loss_per_trade_usd": 50})
+        self.assertIn("le prix est déjà monté à 346,48 $", text)
+        self.assertIn("0.27 fois", text)
+        self.assertNotIn("reward:risk", text)
+
+    def test_the_log_keeps_what_the_screen_shows(self):
+        path = os.path.join(self.dir, "log.txt")
+        screen = io.StringIO()
+        tee = robot.Tee(screen, path)
+        tee.write("Bourse fermée.\n")
+        tee.flush()
+        self.assertEqual(screen.getvalue(), "Bourse fermée.\n")
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "Bourse fermée.\n")
+
+    def test_quick_edit_is_left_alone_off_windows(self):
+        if os.name != "nt":
+            self.assertFalse(robot.no_quick_edit())
+
     def test_no_buy_when_the_stop_is_already_hit(self):
         paper = FakePaper()
         self.run_at("2026-10-19 09:56", BREAK + [(102.5, 100.0, 100.2)], paper)

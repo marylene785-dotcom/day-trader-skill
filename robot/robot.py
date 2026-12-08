@@ -44,6 +44,7 @@ import os
 import secrets
 import sys
 import time
+import traceback
 import urllib.error
 import urllib.request
 from decimal import Decimal
@@ -66,6 +67,7 @@ exitp = _load("trader-exit", "exit")
 
 CONFIG = "trader/robot.json"
 STATE = "trader/robot_state.json"
+LOG = "trader/robot_log.txt"
 NTFY = "https://ntfy.sh"
 # Les listes toutes prêtes (robot.py liste NOM). Ce sont les plus échangées, pas une sélection de « bonnes » actions.
 PRESETS = {
@@ -340,6 +342,8 @@ def with_broker(broker, sym, st, before, alerts, chart, day, state=None):
                 extra = broker.flatten(sym, st, state)
             elif st.get("order_id"):
                 continue        # la vraie vente, avec son prix et le gain ou la perte, vient d'Alpaca (poll)
+            elif st.get("order_error"):
+                continue        # aucun achat n'a été passé : rien à vendre, pas d'alerte qui embrouille
             else:
                 extra = broker.on_exit(sym, st)
         head = msg.partition("\n\n" + NOTE)[0]
@@ -420,8 +424,65 @@ def _load_robot(name):
     return mod
 
 
+class Tee(object):
+    """Écrit à l'écran ET dans trader/robot_log.txt : on peut relire ce qui s'est passé."""
+    def __init__(self, stream, path):
+        self.stream, self.path = stream, path
+
+    def write(self, text):
+        try:
+            self.stream.write(text)
+        except Exception:
+            pass
+        try:
+            with open(self.path, "a", encoding="utf-8") as fh:
+                fh.write(text)
+        except OSError:
+            pass
+
+    def flush(self):
+        try:
+            self.stream.flush()
+        except Exception:
+            pass
+
+
+def start_log(path=LOG):
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    try:                                   # on garde le journal court : on repart à zéro au-delà de 2 Mo
+        if os.path.getsize(path) > 2000000:
+            os.replace(path, path + ".ancien")
+    except OSError:
+        pass
+    sys.stdout, sys.stderr = Tee(sys.stdout, path), Tee(sys.stderr, path)
+    print("\n----- %s : lancement du robot -----" % datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S"))
+
+
+def no_quick_edit():
+    """Windows : un clic dans la fenêtre noire met le programme en pause (mode « Sélectionner »).
+    On coupe ce mode pour cette fenêtre, pour que le robot ne se fige jamais."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-10)            # l'entrée de la console
+        mode = ctypes.c_uint32()
+        if not k.GetConsoleMode(h, ctypes.byref(mode)):
+            return False
+        new = (mode.value | 0x0080) & ~0x0040   # ENABLE_EXTENDED_FLAGS, sans ENABLE_QUICK_EDIT_MODE
+        return bool(k.SetConsoleMode(h, new))
+    except Exception:
+        return False
+
+
 def cmd_run(a):
     cfg = load_config(a.config)
+    if not a.once:
+        start_log(os.path.join(os.path.dirname(a.config) or ".", os.path.basename(LOG)))
+        no_quick_edit()
     if a.demo and a.live:
         raise RobotError("choisissez --demo OU --live, pas les deux")
     broker = None
@@ -460,7 +521,15 @@ def cmd_run(a):
                 entry.to_eastern(next_open).strftime("%d/%m %H:%M"), wait // 3600, (wait % 3600) // 60), flush=True)
             time.sleep(min(wait, 3600))
             continue
-        state, sent = run_once(cfg, now, a.state, broker=broker)
+        try:
+            state, sent = run_once(cfg, now, a.state, broker=broker)
+        except Exception:                  # une panne passagère (réseau...) ne doit pas arrêter le robot
+            print("%s : erreur, je réessaie dans une minute :\n%s" % (
+                datetime.datetime.now().strftime("%H:%M:%S"), traceback.format_exc()), file=sys.stderr, flush=True)
+            if a.once:
+                return 1
+            time.sleep(60)
+            continue
         local = entry.to_eastern(now)
         print("%s NY : %d alerte(s), %d signal(aux) aujourd'hui." % (local.strftime("%H:%M"), sent, state["signals"]),
               flush=True)
