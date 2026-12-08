@@ -10,14 +10,23 @@ Il réutilise les règles des skills, sans les réécrire :
               objectif à 2R (deux fois la distance entrée - stop) ;
   - sortie  : le stop touché, l'objectif touché, ou l'heure de fin (15:55 NY).
 
-Il ne passe JAMAIS d'ordre. C'est un signal calculé par une règle, pas un
-conseil financier : c'est vous qui décidez, chez votre courtier.
+Par défaut il ne passe AUCUN ordre : c'est un signal calculé par une règle, pas
+un conseil financier, et c'est vous qui décidez, chez votre courtier. Avec
+`run --demo`, il passe lui-même les ordres, mais seulement sur un compte DÉMO
+Alpaca (argent fictif, voir demo.py et alpaca.py), pour s'exercer. Avec
+`run --live`, après `live-setup`, il les passe sur votre compte RÉEL, avec des
+plafonds bas et votre « oui » tapé dans le terminal pour chaque achat.
 
     python3 robot/robot.py setup        # crée trader/robot.json et votre canal ntfy, envoie un test
     python3 robot/robot.py test         # renvoie une notification de test
     python3 robot/robot.py run          # tourne en continu (laisser la fenêtre ouverte)
     python3 robot/robot.py run --once   # un seul passage, puis s'arrête
     python3 robot/robot.py status       # les signaux du jour
+    python3 robot/robot.py liste tout   # surveiller les ETF principaux + 30 grandes actions
+    python3 robot/robot.py demo-setup   # enregistre les clés du compte démo Alpaca
+    python3 robot/robot.py run --demo   # s'exerce : passe les ordres sur le compte démo
+    python3 robot/robot.py live-setup   # plus tard : active le compte RÉEL (argent réel)
+    python3 robot/robot.py run --live   # passe les ordres sur le compte réel, avec votre oui
 
 Notifications : ntfy (https://ntfy.sh), une application gratuite pour Android
 et iPhone. Le robot publie sur un canal au nom aléatoire, gardé dans
@@ -35,11 +44,13 @@ import os
 import secrets
 import sys
 import time
+import traceback
 import urllib.error
 import urllib.request
 from decimal import Decimal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+PY = "python" if os.name == "nt" else "python3"     # la commande à taper : python sur Windows
 ROOT = os.path.dirname(HERE)
 
 
@@ -56,8 +67,20 @@ exitp = _load("trader-exit", "exit")
 
 CONFIG = "trader/robot.json"
 STATE = "trader/robot_state.json"
+LOG = "trader/robot_log.txt"
 NTFY = "https://ntfy.sh"
-DEFAULT_SYMBOLS = ["AAPL", "MSFT", "NVDA", "AMZN", "TSLA", "META", "GOOGL", "AMD", "NFLX", "AVGO"]
+# Les listes toutes prêtes (robot.py liste NOM). Ce sont les plus échangées, pas une sélection de « bonnes » actions.
+PRESETS = {
+    # les ETF principaux : indices américains, grands secteurs, semi-conducteurs, or
+    "etf": ["SPY", "QQQ", "IWM", "DIA", "XLK", "XLF", "XLE", "XLV", "SMH", "GLD"],
+    # les grandes actions américaines les plus échangées
+    "actions": ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "AMD", "NFLX",
+                "JPM", "V", "MA", "UNH", "LLY", "XOM", "COST", "WMT", "HD", "BAC",
+                "ORCL", "CRM", "ADBE", "INTC", "MU", "QCOM", "PLTR", "UBER", "DIS", "KO"],
+    "petite": ["AAPL", "MSFT", "NVDA", "AMZN", "TSLA", "META", "GOOGL", "AMD", "NFLX", "AVGO"],
+}
+PRESETS["tout"] = PRESETS["etf"] + PRESETS["actions"]
+DEFAULT_SYMBOLS = PRESETS["tout"]
 DEFAULTS = {
     "symbols": DEFAULT_SYMBOLS,
     "use_watchlist": False,      # true : prendre les actions de trader/watchlist.json (trader-scanner)
@@ -74,6 +97,10 @@ GRACE = 20          # secondes après la clôture d'une barre avant de demander 
 STALE = 15          # minutes : un signal plus vieux que ça au premier coup d'œil est trop tard, on l'ignore
 NOTE = ("Signal calculé par une règle, pas un conseil financier. Données Yahoo, parfois en retard. "
         "Rien n'est acheté ni vendu automatiquement.")
+LIVE_NOTE = ("ARGENT RÉEL : le robot passe les ordres sur votre compte Alpaca réel, après votre oui. "
+             "Signal calculé par une règle, pas un conseil financier. Vous pouvez perdre de l'argent.")
+DEMO_NOTE = ("Mode démo : le robot passe lui-même les ordres sur un compte DÉMO Alpaca, avec de l'argent fictif. "
+             "Signal calculé par une règle, pas un conseil financier.")
 
 
 class RobotError(Exception):
@@ -244,7 +271,7 @@ def flat_by_time(day, cfg):
 
 # ---------------------------------------------------------------- un passage, la boucle
 
-def run_once(cfg, now_utc, state_path=STATE, get_chart=None, notify=None, offline=None):
+def run_once(cfg, now_utc, state_path=STATE, get_chart=None, notify=None, offline=None, broker=None):
     get_chart = get_chart or (lambda s: entry.get_chart(s, "5m", offline=offline,
                                                         today=entry.to_eastern(now_utc).date()))
     notify = notify or (lambda t, m, p, g: send(cfg, t, m, p, g))
@@ -262,14 +289,67 @@ def run_once(cfg, now_utc, state_path=STATE, get_chart=None, notify=None, offlin
         except entry.EntryError as e:
             print("%s : %s" % (sym, e), file=sys.stderr)
             continue
-        for title, msg, prio, tags in step_symbol(sym, chart, now_utc, st, cfg, state):
+        before = st.get("phase")
+        alerts = step_symbol(sym, chart, now_utc, st, cfg, state)
+        if broker and alerts:
+            alerts = with_broker(broker, sym, st, before, alerts, chart, day, state)
+        for title, msg, prio, tags in alerts:
             if sent and not offline:
                 time.sleep(2)              # pas de rafale vers ntfy
             notify(title, msg, prio, tags)
             sent += 1
         time.sleep(0 if offline else entry.PAUSE)
+    local = entry.to_eastern(now_utc)
+    if broker:
+        for title, msg, prio, tags in broker.poll(state):      # les vrais achats et ventes, avec gain ou perte
+            notify(title, msg + "\n\n" + (LIVE_NOTE if broker.live else DEMO_NOTE), prio, tags)
+            sent += 1
+    if broker and not state.get("summary_sent") and local.time() >= flat_by_time(day, cfg):
+        for sym, st in sorted(state["symbols"].items()):
+            if st.get("order_id") and not st.get("flattened") and not st.get("exit_reported"):
+                text = broker.flatten(sym, st, state)
+                if text:
+                    notify("SORTIE %s : fin de journée" % sym, text, 4, ["alarm_clock"])
+                    sent += 1
+        for title, msg, prio, tags in broker.poll(state):
+            notify(title, msg, prio, tags)
+            sent += 1
+        state["summary_sent"] = True
+        journal = os.path.join(os.path.dirname(state_path) or ".",
+                               "robot_journal_%s.json" % ("reel" if broker.live else "demo"))
+        notify("Bilan du jour (%s) : %s" % (broker.label.lower(), demo_signed(broker.day_result(state))),
+               broker.summary(state, journal), 3, ["bar_chart"])
+        sent += 1
     write_json(state_path, state)
     return state, sent
+
+
+def demo_signed(x):
+    return ("+" if x >= 0 else "-") + fmt(abs(x))
+
+
+def with_broker(broker, sym, st, before, alerts, chart, day, state=None):
+    """Mode démo : ajoute l'ordre passé (ou la raison du refus) aux notifications."""
+    out = []
+    for title, msg, prio, tags in alerts:
+        extra = None
+        if title.startswith("ENTRÉE") and before == "watching":
+            if st["phase"] == "in":            # pas d'achat si le stop ou l'objectif est déjà touché
+                last = chart["bars"][-1]["c"] if chart.get("bars") else None
+                extra = broker.on_entry(sym, st, day, last, state)
+        elif title.startswith("SORTIE"):
+            if st.get("exit") == "fin de journée":
+                extra = broker.flatten(sym, st, state)
+            elif st.get("order_id"):
+                continue        # la vraie vente, avec son prix et le gain ou la perte, vient d'Alpaca (poll)
+            elif st.get("order_error"):
+                continue        # aucun achat n'a été passé : rien à vendre, pas d'alerte qui embrouille
+            else:
+                extra = broker.on_exit(sym, st)
+        head = msg.partition("\n\n" + NOTE)[0]
+        msg = head + ("\n" + extra if extra else "") + "\n\n" + (LIVE_NOTE if broker.live else DEMO_NOTE)
+        out.append((title, msg, prio, tags))
+    return out
 
 
 def market_window(now_utc):
@@ -295,13 +375,139 @@ def seconds_to_next_bar(now_utc):
     return STEP - (ts % STEP) + GRACE
 
 
+def make_broker(cfg, live=False, confirm=None):
+    demo = _load_robot("demo")
+    try:
+        key, secret = demo.alpaca.load_keys(live=live)
+        acct = (demo.alpaca.Live if live else demo.alpaca.Paper)(key, secret)
+        broker = demo.Demo(cfg, acct, confirm=confirm)
+        print(broker.check())
+    except demo.alpaca.AlpacaError as e:
+        raise RobotError("Mode %s impossible : %s" % ("réel" if live else "démo", e))
+    return broker
+
+
+class TerminalConfirm(object):
+    """Demande « oui » dans le terminal, avec un délai. Un seul fil lit le clavier, pour tout le robot."""
+
+    def __init__(self):
+        import queue
+        import threading
+        self.q = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in sys.stdin:
+            self.q.put(line.strip().lower())
+
+    def __call__(self, question, timeout):
+        import queue
+        while not self.q.empty():          # ce qui a été tapé avant la question ne compte pas
+            self.q.get_nowait()
+        print(question, end="", flush=True)
+        sys.stdout.write("\a")             # bip
+        try:
+            answer = self.q.get(timeout=timeout)
+        except queue.Empty:
+            print("\nPas de réponse : pas d'achat.")
+            return False
+        return answer in ("oui", "o", "yes", "y")
+
+
+LIVE_PHRASE = "J'ACCEPTE DE RISQUER MON ARGENT"
+
+
+def _load_robot(name):
+    spec = importlib.util.spec_from_file_location("robot_" + name, os.path.join(HERE, name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class Tee(object):
+    """Écrit à l'écran ET dans trader/robot_log.txt : on peut relire ce qui s'est passé."""
+    def __init__(self, stream, path):
+        self.stream, self.path = stream, path
+
+    def write(self, text):
+        try:
+            self.stream.write(text)
+        except Exception:
+            pass
+        try:
+            with open(self.path, "a", encoding="utf-8") as fh:
+                fh.write(text)
+        except OSError:
+            pass
+
+    def flush(self):
+        try:
+            self.stream.flush()
+        except Exception:
+            pass
+
+
+def start_log(path=LOG):
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    try:                                   # on garde le journal court : on repart à zéro au-delà de 2 Mo
+        if os.path.getsize(path) > 2000000:
+            os.replace(path, path + ".ancien")
+    except OSError:
+        pass
+    sys.stdout, sys.stderr = Tee(sys.stdout, path), Tee(sys.stderr, path)
+    print("\n----- %s : lancement du robot -----" % datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S"))
+
+
+def no_quick_edit():
+    """Windows : un clic dans la fenêtre noire met le programme en pause (mode « Sélectionner »).
+    On coupe ce mode pour cette fenêtre, pour que le robot ne se fige jamais."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-10)            # l'entrée de la console
+        mode = ctypes.c_uint32()
+        if not k.GetConsoleMode(h, ctypes.byref(mode)):
+            return False
+        new = (mode.value | 0x0080) & ~0x0040   # ENABLE_EXTENDED_FLAGS, sans ENABLE_QUICK_EDIT_MODE
+        return bool(k.SetConsoleMode(h, new))
+    except Exception:
+        return False
+
+
 def cmd_run(a):
     cfg = load_config(a.config)
+    if not a.once:
+        start_log(os.path.join(os.path.dirname(a.config) or ".", os.path.basename(LOG)))
+        no_quick_edit()
+    if a.demo and a.live:
+        raise RobotError("choisissez --demo OU --live, pas les deux")
+    broker = None
+    if a.live:
+        if not (cfg.get("live") or {}).get("enabled"):
+            raise RobotError("le compte réel n'est pas activé : lancez d'abord %s robot/robot.py live-setup" % PY)
+        print("\n*** COMPTE RÉEL : le robot va passer des ordres avec votre argent. ***")
+        if input("Tapez REEL pour continuer : ").strip().upper() not in ("REEL", "RÉEL"):
+            print("Arrêt : rien n'a été lancé.")
+            return 1
+        rules = cfg["live"]
+        confirm = TerminalConfirm() if rules.get("confirm_each_order", True) else None
+        broker = make_broker(cfg, live=True, confirm=confirm)
+        print("Limites : %s de budget, perte max %s par achat, %s par jour, %s achat(s) par jour%s." % (
+            fmt(rules.get("budget", 0)), fmt(rules.get("max_loss_per_trade_usd", 0)),
+            fmt(rules.get("max_daily_loss_usd", 0)), rules.get("max_orders_per_day"),
+            ", chaque achat attend votre oui ici" if confirm else ", SANS confirmation"))
+    elif a.demo:
+        broker = make_broker(cfg)
+        print("MODE DÉMO : le robot passe lui-même les ordres sur le compte démo Alpaca (argent fictif).")
     if not cfg.get("ntfy_topic"):
-        print("Pas de canal ntfy : les alertes s'afficheront seulement ici. Lancez d'abord : python3 robot/robot.py setup")
+        print("Pas de canal ntfy : les alertes s'afficheront seulement ici. Lancez d'abord : %s robot/robot.py setup" % PY)
     syms = symbols_for(cfg)
     print("Robot démarré. Actions surveillées : %s" % ", ".join(syms))
-    print(NOTE)
+    print((LIVE_NOTE if broker.live else DEMO_NOTE) if broker else NOTE)
     while True:
         now = entry.utc_now()
         is_open, next_open = market_window(now)
@@ -315,7 +521,15 @@ def cmd_run(a):
                 entry.to_eastern(next_open).strftime("%d/%m %H:%M"), wait // 3600, (wait % 3600) // 60), flush=True)
             time.sleep(min(wait, 3600))
             continue
-        state, sent = run_once(cfg, now, a.state)
+        try:
+            state, sent = run_once(cfg, now, a.state, broker=broker)
+        except Exception:                  # une panne passagère (réseau...) ne doit pas arrêter le robot
+            print("%s : erreur, je réessaie dans une minute :\n%s" % (
+                datetime.datetime.now().strftime("%H:%M:%S"), traceback.format_exc()), file=sys.stderr, flush=True)
+            if a.once:
+                return 1
+            time.sleep(60)
+            continue
         local = entry.to_eastern(now)
         print("%s NY : %d alerte(s), %d signal(aux) aujourd'hui." % (local.strftime("%H:%M"), sent, state["signals"]),
               flush=True)
@@ -344,9 +558,100 @@ def cmd_setup(a):
 def cmd_test(a):
     cfg = load_config(a.config)
     if not cfg.get("ntfy_topic"):
-        print("Pas de canal ntfy : lancez d'abord python3 robot/robot.py setup")
+        print("Pas de canal ntfy : lancez d'abord %s robot/robot.py setup" % PY)
         return 1
     return 0 if send(cfg, "Robot trader : test", "Les alertes arrivent bien.", 3, ["white_check_mark"]) else 1
+
+
+def cmd_demo_setup(a):
+    import getpass
+    demo = _load_robot("demo")
+    print("Collez vos clés du compte DÉMO Alpaca (Paper Trading). Elles restent sur cet ordinateur,")
+    print("dans %s. Ne les donnez jamais dans une conversation." % demo.alpaca.KEYS)
+    key = input("API Key ID : ").strip()
+    secret = getpass.getpass("Secret Key (invisible quand vous tapez) : ").strip()
+    if not key or not secret:
+        print("Clés vides : rien n'est enregistré.")
+        return 1
+    try:
+        print(demo.Demo(load_config(a.config), demo.alpaca.Paper(key, secret)).check())
+    except demo.alpaca.AlpacaError as e:
+        print("Clés refusées : %s" % e)
+        return 1
+    demo.alpaca.save_keys(key, secret)
+    cfg = read_json(a.config, {})
+    cfg.setdefault("demo", dict(demo.DEMO_DEFAULTS))
+    for k, v in DEFAULTS.items():
+        cfg.setdefault(k, v)
+    write_json(a.config, cfg)
+    print("Clés enregistrées. Lancez : %s robot/robot.py run --demo" % PY)
+    return 0
+
+
+def cmd_live_setup(a):
+    import getpass
+    demo = _load_robot("demo")
+    print("""
+=== Activer le compte RÉEL ===
+Le robot passera des ordres avec votre argent, chez Alpaca. Avant :
+  - entraînez-vous plusieurs semaines en démo (%s robot/robot.py run --demo) ;
+  - n'utilisez que de l'argent que vous pouvez perdre : la plupart des day traders perdent ;
+  - ce sont des signaux calculés par une règle, pas des conseils financiers.
+Par défaut : 1 000 $ de budget, 20 $ de perte max par achat, 60 $ par jour, 2 achats par jour,
+et chaque achat attend votre « oui » dans le terminal. Réglable dans trader/robot.json, partie "live".
+""" % PY)
+    if input("Tapez exactement : %s\n> " % LIVE_PHRASE).strip() != LIVE_PHRASE:
+        print("Phrase différente : rien n'est activé.")
+        return 1
+    print("\nCollez les clés du compte RÉEL (Live Trading), PAS celles du compte démo.")
+    print("Elles restent sur cet ordinateur, dans %s. Ne les donnez jamais dans une conversation." % demo.alpaca.LIVE_KEYS)
+    key = input("API Key ID : ").strip()
+    secret = getpass.getpass("Secret Key (invisible quand vous tapez) : ").strip()
+    if not key or not secret:
+        print("Clés vides : rien n'est enregistré.")
+        return 1
+    try:
+        print(demo.Demo(load_config(a.config), demo.alpaca.Live(key, secret)).check())
+    except demo.alpaca.AlpacaError as e:
+        print("Clés refusées : %s" % e)
+        return 1
+    demo.alpaca.save_keys(key, secret, demo.alpaca.LIVE_KEYS, live=True)
+    cfg = read_json(a.config, {})
+    live = dict(demo.LIVE_DEFAULTS)
+    live.update(cfg.get("live") or {})
+    live["enabled"] = True
+    cfg["live"] = live
+    for k, v in DEFAULTS.items():
+        cfg.setdefault(k, v)
+    write_json(a.config, cfg)
+    print("Compte réel activé. Lancez : %s robot/robot.py run --live" % PY)
+    print("Pour le désactiver : mettez \"enabled\": false dans la partie \"live\" de %s." % a.config)
+    return 0
+
+
+def cmd_liste(a):
+    cfg = read_json(a.config, {})
+    if not a.nom:
+        cur = load_config(a.config)["symbols"]
+        print("Actions surveillées (%d) : %s" % (len(cur), ", ".join(cur)))
+        print("Listes prêtes : %s" % ", ".join("%s (%d)" % (k, len(v)) for k, v in sorted(PRESETS.items())))
+        print("Changer : %s robot/robot.py liste tout   (ou : liste AAPL,MSFT,SPY)" % PY)
+        return 0
+    key = a.nom.strip().lower()
+    syms = PRESETS.get(key) or [x.strip().upper() for x in a.nom.split(",") if x.strip()]
+    bad = [x for x in syms if not x.replace(".", "").isalpha() or len(x) > 6]
+    if not syms or bad:
+        print("Liste inconnue ou symbole bizarre (%s). Listes prêtes : %s" % (", ".join(bad) or a.nom,
+                                                                            ", ".join(sorted(PRESETS))))
+        return 1
+    cfg["symbols"] = syms
+    cfg["use_watchlist"] = False
+    for k, v in DEFAULTS.items():
+        cfg.setdefault(k, v)
+    write_json(a.config, cfg)
+    print("Le robot surveillera %d valeurs : %s" % (len(syms), ", ".join(syms)))
+    print("Relancez le robot (Ctrl + C, puis %s robot/robot.py run --demo) pour que ça compte." % PY)
+    return 0
 
 
 def cmd_status(a):
@@ -371,7 +676,7 @@ def cmd_status(a):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description="Robot d'alertes : signaux d'entrée et de sortie, sans jamais passer d'ordre.")
+    p = argparse.ArgumentParser(description="Robot d'alertes : signaux d'entrée et de sortie. Ordres seulement en mode démo.")
     p.add_argument("--config", default=CONFIG)
     p.add_argument("--state", default=STATE)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -379,16 +684,26 @@ def main(argv=None):
     sub.add_parser("test", help="envoie une notification de test")
     r = sub.add_parser("run", help="surveille le marché en continu")
     r.add_argument("--once", action="store_true", help="un seul passage")
+    r.add_argument("--demo", action="store_true", help="passer les ordres sur le compte démo Alpaca")
+    r.add_argument("--live", action="store_true", help="passer les ordres sur le compte RÉEL Alpaca")
+    sub.add_parser("demo-setup", help="enregistre les clés du compte démo Alpaca")
+    sub.add_parser("live-setup", help="active le compte RÉEL Alpaca (argent réel)")
     sub.add_parser("status", help="les signaux du jour")
+    li = sub.add_parser("liste", help="voir ou changer les actions surveillées")
+    li.add_argument("nom", nargs="?", help="etf, actions, tout, petite, ou AAPL,MSFT,SPY")
     a = p.parse_args(argv)
     try:
-        return {"setup": cmd_setup, "test": cmd_test, "run": cmd_run, "status": cmd_status}[a.cmd](a)
+        return {"setup": cmd_setup, "test": cmd_test, "run": cmd_run, "status": cmd_status,
+                "demo-setup": cmd_demo_setup, "live-setup": cmd_live_setup, "liste": cmd_liste}[a.cmd](a)
     except RobotError as e:
         print(str(e), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("\nRobot arrêté.")
         return 0
+    except EOFError:
+        print("\nSaisie interrompue : rien n'est fait.", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
