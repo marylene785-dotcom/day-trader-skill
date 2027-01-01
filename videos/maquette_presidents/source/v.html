@@ -1,0 +1,95 @@
+<!doctype html><meta charset=utf-8><style>
+@font-face{font-family:A;src:url(fonts/anton.woff2)}@font-face{font-family:B;src:url(fonts/barlow.woff2)}
+*{box-sizing:border-box;margin:0}body{width:1080px;height:1920px;overflow:hidden;background:#04321f;font-family:A;color:#fff6e3;text-transform:uppercase}
+#bg,.s,.v{position:absolute;inset:0}#bg{background:radial-gradient(circle at 50% 42%,#0fa267,#07704a 45%,#02281a 100%)}
+#bg.r{background:radial-gradient(circle at 50% 42%,#d8213a,#a10f26 45%,#3a0410 100%)}#bg.y{background:radial-gradient(circle at 50% 42%,#ffdc3d,#f0b90b 50%,#9c6a00 100%)}
+#ray{position:absolute;inset:-60%;opacity:.07;background:repeating-conic-gradient(#fff 0 6deg,transparent 6deg 15deg)}
+.v{pointer-events:none;background:radial-gradient(circle at 50% 45%,transparent 55%,rgba(0,0,0,.5))}
+.s{display:none;overflow:hidden}.s>*{position:absolute}
+.t{left:50px;right:50px;text-align:center;line-height:1.08;white-space:nowrap}
+.k{color:#0b0b0b}.c{display:inline-block;background:#fff6e3;color:#0b0b0b;padding:6px 26px 10px}.n{background:#0b0b0b;color:#fff6e3}
+.b{font-family:B;letter-spacing:3px}
+#h{position:absolute;top:150px;left:60px;right:60px;font:34px B;letter-spacing:1px;display:flex;align-items:center;gap:18px}
+#h .c{padding:3px 14px;border-radius:5px}#sec{margin-left:auto;letter-spacing:3px}
+#p{position:absolute;top:212px;left:60px;right:60px;display:flex;gap:8px}#p i{flex:1;height:6px;background:#fff4;border-radius:3px;overflow:hidden}#p b{display:block;height:100%;background:#fff6e3}
+img.cut{filter:drop-shadow(0 20px 50px #0009)}
+.pol{background:#fff6e3;padding:18px;box-shadow:0 30px 70px #000a;overflow:hidden}.pol img{display:block;width:100%}
+.row{left:110px;width:860px;height:104px;display:flex;align-items:center;font-size:54px;background:#fff6e3;color:#0b0b0b;padding:0 30px;gap:28px;box-shadow:0 10px 30px #0006}.row u{text-decoration:none;color:#a10f26;width:60px}
+</style><div id=bg></div><div id=ray></div>
+<div class=s data-a=0 data-b=2.7 data-n=Identification>
+ <img class=cut data-f="up,0,z1" src=img/biya2022_cut.png style="width:1180px;left:-50px;bottom:-70px">
+ <div class="t k" data-f="drop,0" style="top:270px;font-size:232px">Paul Biya</div>
+ <div class=t data-f="pop,1.2" style="top:1450px;font-size:76px"><span class=c>Président du Cameroun</span></div></div>
+<div class=s data-a=2.7 data-b=6.85 data-n=Identification>
+ <img class=cut data-f="none,0,z2" src=img/biya2022_cut.png style="width:1220px;left:-70px;bottom:-110px">
+ <div class="t" data-f="drop,0" style="top:250px;font-size:330px"><span data-c="40,93,.9">93</span> ans</div>
+ <div class=t data-f="pop,1.6" style="top:1440px;font-size:76px"><span class=c>Le plus vieux chef d'État</span></div>
+ <div class=t data-f="pop,2.85" style="top:1560px;font-size:76px"><span class="c n">du monde</span></div></div>
+<div class=s data-a=6.85 data-b=10.7 data-n="L'arrivée" data-bg=r>
+ <div class=t data-f="drop,0" style="top:250px;font-size:300px"><span data-c="2026,1982,.9">1982</span></div>
+ <div data-f="tilt,.9" style="left:110px;top:700px;width:860px;height:560px;background:#fff6e3;color:#0b0b0b;padding:50px;box-shadow:0 30px 70px #000a"><div class=b style="font-size:38px;color:#a10f26">République du Cameroun</div><div style="height:5px;background:#0b0b0b;margin:20px 0 36px"></div><div style="font-size:112px;line-height:1.2">1<span style="text-transform:none">er</span> président</div><div style="font-size:150px;line-height:1.25;color:#07704a">1960 – 1982</div></div>
+ <div class=t data-f="pop,1.8" style="top:1340px;font-size:86px"><span class=c>Ahmadou Ahidjo</span></div>
+ <div class=t data-f="pop,2.75" style="top:1470px;font-size:86px"><span class="c n">démissionne</span></div></div>
+<div class=s data-a=10.7 data-b=14.35 data-n="L'arrivée">
+ <img class=cut data-f="left,0,z1" src=img/andrews_cut.png style="width:1100px;left:-10px;bottom:-130px">
+ <div class=t data-f="drop,0" style="top:260px;font-size:112px">Son Premier ministre</div>
+ <div class="t k" data-f="drop,1" style="top:395px;font-size:138px">prend sa place</div>
+ <div class=t data-f="pop,2.3" style="top:1470px;font-size:100px"><span class=c>Paul Biya</span></div>
+ <div class="t b" data-f="pop,2.6" style="top:1620px;font-size:38px;text-shadow:0 2px 8px #000">Photo : février 1986</div></div>
+<div class=s data-a=14.35 data-b=17.3 data-n="Le duel" id=fr>
+ <div class=t data-f="drop,0" style="top:260px;font-size:90px">Depuis, en France</div>
+ <div class="t k" data-f="drop,1.6" style="top:375px;font-size:190px">5 présidents</div></div>
+<div class=s data-a=17.3 data-b=19.25 data-n="Le duel" id=us>
+ <div class=t data-f="drop,0" style="top:260px;font-size:90px">Aux États-Unis</div>
+ <div class="t k" data-f="drop,1.1" style="top:375px;font-size:190px">7 présidents</div></div>
+<div class=s data-a=19.25 data-b=21.8 data-n="Le duel" data-bg=y>
+ <img class=cut data-f="up,1.15,z1" src=img/biya2022_cut.png style="width:1160px;left:-40px;bottom:-60px">
+ <div class="t k" data-f="drop,0" style="top:260px;font-size:110px">Au Cameroun</div>
+ <div class="t" data-f="slam,1.25" style="top:1370px;font-size:210px;text-shadow:0 10px 40px #000b">Un seul</div></div>
+<div class=s data-a=21.8 data-b=26.4 data-n="La règle" data-bg=r>
+ <div class=t data-f="drop,0" style="top:250px;font-size:300px">2008</div>
+ <div data-f="tilt,1" style="left:110px;top:690px;width:860px;height:560px;background:#fff6e3;color:#0b0b0b;padding:50px;box-shadow:0 30px 70px #000a">
+  <div class=b style="font-size:38px;color:#a10f26">Constitution · article 6</div><div style="height:5px;background:#0b0b0b;margin:20px 0 40px"></div>
+  <div style="font-size:84px;line-height:1.35">Le président est<br>rééligible <span style="position:relative">une fois<span id=st style="position:absolute;left:-10px;top:54%;height:14px;background:#ce1126;width:0"></span></span></div></div>
+ <div class=t data-f="pop,2.95" style="top:1330px;font-size:84px"><span class="c n">Plus de limite de mandats</span></div></div>
+<div class=s data-a=26.4 data-b=31.75 data-n=Élection>
+ <div class=t data-f="drop,0" style="top:250px;font-size:300px">2025</div>
+ <div class=t data-f="pop,1.4" style="top:640px;font-size:120px"><span class=c>8<span style="text-transform:none">e</span> mandat</span></div>
+ <div data-f="up,1.7" style="left:90px;right:90px;top:890px;font-size:56px">Paul Biya <span style="float:right" data-c="0,53.66,1,2.0">53,66 %</span><div style="height:60px;background:#0005;margin:12px 0 40px"><div data-w="53.66,2" style="height:100%;background:#fcd116"></div></div>
+ Issa Tchiroma Bakary <span style="float:right" data-c="0,35.19,1,2.0">35,19 %</span><div style="height:60px;background:#0005;margin:12px 0 26px"><div data-w="35.19,2" style="height:100%;background:#fff6e3"></div></div><div class=b style="font-size:32px">Résultats officiels · Conseil constitutionnel</div></div>
+ <div class=t data-f="slam,3.3" style="top:1380px;font-size:84px"><span class=c style="background:#ce1126;color:#fff6e3;transform:rotate(-3deg)">Contesté par l'opposition</span></div></div>
+<div class=s data-a=31.75 data-b=36 data-n="La suite" data-bg=y>
+ <div class="t k" data-f="drop,0" style="top:260px;font-size:90px">Fin du mandat prévue</div>
+ <div class="t k" data-f="drop,1.15" style="top:370px;font-size:300px">2032</div>
+ <div class=k data-f="up,.3" style="left:90px;width:900px;top:900px;height:200px"><div style="position:absolute;top:30px;left:0;width:100%;height:24px;background:#0003"></div><div data-w="100,.4,1.6" style="position:absolute;top:30px;height:24px;background:#0b0b0b"></div>
+ <div style="position:absolute;top:80px;left:0;font-size:60px">1982</div><div style="position:absolute;top:80px;right:0;font-size:60px">2032</div><div style="position:absolute;top:80px;width:100%;text-align:center;font-size:60px;color:#a10f26">50 ans</div></div>
+ <div class=t data-f="slam,2.75" style="top:1120px;font-size:300px"><span class="c n" style="padding:0 50px 20px">99 ans</span></div></div>
+<div class=s data-a=36 data-b=39.4 data-n=Verdict>
+ <img class=cut data-f="up,0,z1" src=img/biya2022_cut.png style="width:1140px;left:-30px;bottom:-20px">
+ <div class="t k" data-f="drop,0" style="top:270px;font-size:232px">Paul Biya</div>
+ <div class=t data-f="pop,1.45" style="top:1370px;font-size:110px"><span class=c>Sagesse ?</span></div>
+ <div class=t data-f="pop,2.2" style="top:1535px;font-size:100px"><span class="c n">Trop longtemps ?</span></div></div>
+<div class=s data-a=39.4 data-b=99 data-n=Verdict data-bg=r>
+ <div class=t data-f="drop,0" style="top:620px;font-size:220px">Ton verdict</div>
+ <div class=t data-f="pop,.85" style="top:900px;font-size:110px"><span class=c>en commentaire</span></div>
+ <div class="t b" data-f="pop,1.6" style="top:1150px;font-size:46px">Dossier n°2 : à toi de choisir</div></div>
+<div class=v></div><div id=h><span class=c>Dossier n°1</span><span>Paul Biya</span><span id=sec></span></div><div id=p></div>
+<script>
+const rows=(id,a,t0,g)=>a.forEach((n,i)=>{const d=document.createElement('div');d.className='row';d.dataset.f='left,'+(t0+i*g);d.style.top=(680+i*122)+'px';d.innerHTML='<u>'+(i+1)+'</u>'+n;document.getElementById(id).append(d)});
+rows('fr',['François Mitterrand','Jacques Chirac','Nicolas Sarkozy','François Hollande','Emmanuel Macron'],.7,.25);
+rows('us',['Ronald Reagan','George H. W. Bush','Bill Clinton','George W. Bush','Barack Obama','Donald Trump','Joe Biden'],.1,.14);
+const S=[...document.querySelectorAll('.s')],P=document.getElementById('p');S.forEach(()=>P.innerHTML+='<i><b></b></i>');
+const cl=x=>Math.max(0,Math.min(1,x)),eo=x=>1-(1-cl(x))**4,bk=x=>{x=cl(x);return 1+2.4*(x-1)**3+1.4*(x-1)**2};
+window.seek=T=>{S.forEach((s,i)=>{const a=+s.dataset.a,b=Math.min(+s.dataset.b,43.5),t=T-a,on=T>=a&&T<b;s.style.display=on?'block':'none';P.children[i].firstChild.style.width=100*cl(t/(b-a))+'%';if(!on)return;
+ document.getElementById('bg').className=s.dataset.bg||'';document.getElementById('sec').textContent=s.dataset.n;
+ const q=1-eo(t/.3);s.style.transform=i?`translateY(${q*260}px) scale(${1+q*.12})`:'';s.style.filter=i&&q>.02?`blur(${q*14}px)`:'';
+ s.querySelectorAll('[data-f]').forEach(e=>{let[k,d,z]=e.dataset.f.split(',');const u=t-d,o=eo(u/.45),w=bk(u/.35);let m='';
+  e.style.opacity=i==0&&+d==0?1:cl(u/.1);
+  if(k=='up')m=`translateY(${(1-o)*(i?400:120)}px)`;if(k=='left')m=`translateX(${(o-1)*700}px)`;if(k=='drop')m=`translateY(${(o-1)*(i?140:40)}px)`;
+  if(k=='pop')m=`scale(${Math.max(.01,w)})`;if(k=='slam')m=`scale(${1+(1-o)*1.6})`;if(k=='tilt')m=`translateY(${(1-o)*900}px) rotate(${-3+t*.5}deg)`;
+  if(k=='none')e.style.opacity=1;if(z=='z1')m+=` scale(${1+t*.022})`;if(z=='z2')m+=` scale(${1+t*.035})`;e.style.transform=m});
+ s.querySelectorAll('[data-c]').forEach(e=>{const[x,y,d,o=0]=e.dataset.c.split(',').map(Number),v=x+(y-x)*eo((t-o)/d);e.textContent=y%1?v.toFixed(2).replace('.',',')+' %':Math.round(v)});
+ s.querySelectorAll('[data-w]').forEach(e=>{const[w,o,d=1]=e.dataset.w.split(',').map(Number);e.style.width=w*eo((t-o)/d)+'%'});
+ if(s.querySelector('#st'))document.getElementById('st').style.width=106*eo((t-2.1)/.4)+'%';
+});document.getElementById('ray').style.transform=`rotate(${T*4}deg)`};
+</script>
